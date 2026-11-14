@@ -1,95 +1,65 @@
-# JoyfulPath Deployment Guide
+# Deployment guide — Nwesl w Nwasl ll Sama (نوصل ونوصل للسماء)
 
-This document outlines the steps required to deploy the JoyfulPath platform to production.
+Architecture: **Next.js web app → NestJS API → Prisma → PostgreSQL.** There is no
+other service. The web app proxies `/api/*` to the API, so the session cookie
+stays first-party.
 
 ## 1. Requirements
-- Node.js v20+
-- PostgreSQL v14+
-- Redis (Optional, for caching if implemented)
-- Supabase (for File Storage only)
+- Node.js 20+
+- PostgreSQL 14+ (or `docker compose up -d db` for development)
+- A persistent directory for uploaded files (`UPLOAD_DIR`, default `apps/api/uploads`)
 
-## 2. Database Setup
-Ensure PostgreSQL is running.
-Create a production database:
-```sql
-CREATE DATABASE joyfulpath;
-```
+## 2. Environment variables
 
-## 3. Environment Variables
-Create a `.env` file in the root based on `.env.example`:
-```env
-# Postgres Database Config
-DATABASE_URL=postgresql://user:password@localhost:5432/joyfulpath?schema=public
+| Variable | Used by | Notes |
+|---|---|---|
+| `DATABASE_URL` | API, Prisma | PostgreSQL connection string |
+| `JWT_SECRET` | API **and** web | **Required**, at least 32 random characters, identical in both. The API refuses to start without it. |
+| `JWT_EXPIRES_IN` | API | default `2h` |
+| `PORT` | API | default `3001` |
+| `CORS_ORIGINS` | API | comma-separated browser origins |
+| `WEB_APP_URL` | API | used in password-reset links |
+| `NODE_ENV=production` | both | enables Secure cookies, hides Swagger |
+| `API_URL` | web | where the API is reachable from the web server, e.g. `http://localhost:3001` |
+| `UPLOAD_DIR` | API | persistent folder for uploads |
 
-# JWT Auth
-JWT_SECRET=your_super_secret_jwt_key
+Generate a secret: `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`
 
-# Supabase Storage (for avatars/lessons)
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+The API reads `apps/api/.env` or the repository root `.env`; the web app reads
+`apps/web/.env.local`.
 
-# Next.js Config
-NEXT_PUBLIC_API_URL=https://api.yourdomain.com
-```
+## 3. First deployment
 
-## 4. Prisma Migration
-Apply the database schema to your production database:
 ```bash
-npx prisma generate
-npx prisma migrate deploy
-```
-
-## 5. Storage Setup
-Ensure that your Supabase Storage buckets are created:
-- `avatars`
-- `lessons`
-- `homework`
-
-Set bucket policies to allow public reads if required, and authenticated uploads.
-
-## 6. Backend Deployment
-Deploy the NestJS API:
-```bash
-cd apps/api
 npm install
+npm run db:generate
+npm run db:migrate                 # applies prisma migrations
+SEED_DEMO=false npm run db:seed    # reference data only (levels, achievements)
 npm run build
-npm run start:prod
 ```
 
-## 7. Frontend Deployment
-Deploy the Next.js Web App:
+Create the first admin account by seeding once with demo data in a **non-production**
+environment, or insert an admin user row with a bcrypt password hash and
+`forcePasswordChange = true`. Never seed the demo accounts in production
+(the seed script refuses when `NODE_ENV=production`).
+
+Start:
 ```bash
-cd apps/web
-npm install
-npm run build
-npm run start
+node apps/api/dist/main                # API
+npm run start -w @joyfulpath/web       # web (after build)
 ```
-*Note: Next.js can easily be deployed on Vercel by linking the `apps/web` directory.*
+Put both behind HTTPS (a reverse proxy). `NODE_ENV=production` makes the API trust
+one proxy hop for client IPs and sets `Secure` on the session cookie.
 
-## 8. Domain Configuration
-- API Domain: `api.yourdomain.com` pointing to the NestJS server.
-- Web Domain: `www.yourdomain.com` pointing to the Next.js server.
+## 4. Operations
+- Health check: `GET /api/health` (also checks the database).
+- Backups: back up the PostgreSQL database and `UPLOAD_DIR`.
+- New schema changes: `npm run db:migrate:dev` in development, commit the generated
+  migration, `npm run db:migrate` in production.
 
-## 9. CORS
-Ensure the NestJS backend allows CORS for your production web domain. Update `apps/api/src/main.ts` if necessary:
-```typescript
-app.enableCors({ origin: 'https://www.yourdomain.com', credentials: true });
-```
-
-## 10. Production Verification
-- Run `npm audit` to check for dependency vulnerabilities.
-- Ensure all automated tests pass (`npm run test` in `apps/api`).
-- Run a manual end-to-end check by registering a student, instructor, and admin.
-
-## 11. Backup Strategy
-Set up automated daily `pg_dump` cron jobs for the PostgreSQL database. Store backups securely (e.g. AWS S3).
-
-## 12. Rollback Strategy
-If a deployment fails:
-1. Revert to the previous Git commit.
-2. If database schema was altered, rollback using Prisma down migrations or restore from the latest `pg_dump`.
-
-## 13. Troubleshooting
-- **Dynamic Server Usage Error (Next.js):** Ensure cookies/headers are accessed inside server components properly.
-- **Prisma Client not found:** Ensure `npx prisma generate` was run before building the API.
-- **Unauthorized (401) on API calls:** Check if the JWT secret in `apps/api` matches the one used by `apps/web`.
+## 5. Not included yet
+- Email delivery: password-reset emails are not sent until a mail provider is
+  configured in `apps/api/src/mail/mail.service.ts`. Admins can reset any password
+  from **Users**.
+- Push notifications.
+- Object storage (S3): uploads are stored on the API server's disk.

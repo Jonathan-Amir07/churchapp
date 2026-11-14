@@ -1,5 +1,7 @@
 'use client';
 
+import { attachFileToLesson } from '@/lib/upload';
+
 import { Card, CardContent, Button } from '@/components/ui';
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
@@ -73,13 +75,8 @@ export default function NewLessonPage() {
       // 2. Upload Files if any
       if (files && files.length > 0) {
         for (let i = 0; i < files.length; i++) {
-          const formData = new FormData();
-          formData.append('file', files[i]);
           
-          await fetch(`/api/lessons/${lesson.id}/upload`, {
-            method: 'POST',
-            body: formData,
-          });
+          await attachFileToLesson(lesson.id, files[i]);
         }
       }
 

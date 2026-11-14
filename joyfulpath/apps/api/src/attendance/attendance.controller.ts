@@ -29,6 +29,7 @@ export class AttendanceController {
     );
   }
 
+  @Roles('student')
   @Post('qr/scan')
   scanQr(@Request() req: any, @Body() dto: QrScanDto) {
     return this.attendanceService.scanQr(dto, req.user.userId);
@@ -44,6 +45,12 @@ export class AttendanceController {
     );
   }
 
+  @Get('me')
+  getMine(@Request() req: any) {
+    return this.attendanceService.getMine(req.user.userId);
+  }
+
+  @Roles('admin', 'instructor', 'priest')
   @Get('class/:classId')
   getReports(@Request() req: any, @Param('classId') classId: string) {
     return this.attendanceService.getReports(

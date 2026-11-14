@@ -1,5 +1,7 @@
 'use client';
 
+import { attachFileToLesson } from '@/lib/upload';
+
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Card, Button, Input, Modal } from '@/components/ui';
@@ -50,13 +52,9 @@ export function LessonForm({ classId, onSuccess, onCancel }: LessonFormProps) {
 
  // Upload attachment if provided
  if (file) {
- const formDataFile = new FormData();
- formDataFile.append('file', file);
- const uploadRes = await fetch(`/api/lessons/${lesson.id}/upload`, {
- method: 'POST',
- body: formDataFile,
- });
- if (!uploadRes.ok) {
+ try {
+ await attachFileToLesson(lesson.id, file);
+ } catch {
  console.warn('Failed to upload file');
  }
  }

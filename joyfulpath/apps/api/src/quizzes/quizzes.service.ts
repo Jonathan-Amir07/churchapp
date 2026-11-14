@@ -5,6 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isSupervisor } from '../common/auth-user';
 import { CreateQuizDto } from './dto/create-quiz.dto';
 import { CreateQuestionDto } from './dto/create-question.dto';
 import { SubmitAttemptDto } from './dto/submit-attempt.dto';
@@ -34,7 +35,7 @@ export class QuizzesService {
   }
 
   async createQuiz(createQuizDto: CreateQuizDto, userId: string, role: string) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException(
         'Only instructors or admins can create quizzes',
       );
@@ -85,7 +86,7 @@ export class QuizzesService {
   }
 
   async findAllForUser(userId: string, role: string) {
-    if (role === 'admin') {
+    if (isSupervisor(role)) {
       return this.prisma.quiz.findMany({
         where: { deletedAt: null },
         include: {

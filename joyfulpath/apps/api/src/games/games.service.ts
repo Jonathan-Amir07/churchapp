@@ -64,7 +64,7 @@ export class GamesService {
       where: { id: sessionId },
     });
 
-    if (!session || session.status !== 'active') {
+    if (!session || session.status !== 'active' || session.hostUserId !== userId) {
       throw new NotFoundException('Active game session not found');
     }
 
@@ -80,14 +80,16 @@ export class GamesService {
       data: { status: 'completed', endedAt: new Date(), score: finalScore },
     });
 
-    // Award XP based on final score idempotently tied to the session
-    const xpAwarded = Math.floor(finalScore / 10);
-    const pointsAwarded = Math.floor(finalScore / 50);
+    // The score comes from the browser, so the reward is capped and paid at
+    // most once per game type per day. Playing more is fun, not farmable.
+    const xpAwarded = Math.min(25, Math.floor(finalScore / 10));
+    const pointsAwarded = Math.min(5, Math.floor(finalScore / 50));
+    const today = new Date().toISOString().slice(0, 10);
 
     await this.gamificationService.awardActivity(
       userId,
-      'game_session',
-      sessionId,
+      'game',
+      `${session.gameType}_${today}`,
       xpAwarded,
       pointsAwarded,
     );

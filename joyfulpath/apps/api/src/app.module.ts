@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { ConfigModule } from '@nestjs/config';
+import { validateEnv } from './config/env.validation';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -16,8 +18,6 @@ import { AttendanceModule } from './attendance/attendance.module';
 import { EventsModule } from './events/events.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { ReadingPlansModule } from './reading-plans/reading-plans.module';
-import { RolesModule } from './roles/roles.module';
-import { FamiliesModule } from './families/families.module';
 import { PriestsModule } from './priests/priests.module';
 import { InstructorsModule } from './instructors/instructors.module';
 import { FilesModule } from './files/files.module';
@@ -32,13 +32,18 @@ import { MailModule } from './mail/mail.module';
 
 @Module({
   imports: [
-    // Rate Limiting: 60 requests per 60 seconds per IP
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000,
-        limit: 60,
-      },
-    ]),
+    // Loads apps/api/.env or the repository root .env and validates it.
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: ['.env', '../../.env'],
+      validate: validateEnv,
+    }),
+    // Rate limiting: 120 requests per minute per IP (login is stricter)
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60000, limit: 120 }],
+      // Automated tests log in many times from one address.
+      skipIf: () => process.env.NODE_ENV === 'test',
+    }),
     PrismaModule,
     AuthModule,
     UsersModule,
@@ -52,8 +57,6 @@ import { MailModule } from './mail/mail.module';
     EventsModule,
     NotificationsModule,
     ReadingPlansModule,
-    RolesModule,
-    FamiliesModule,
     PriestsModule,
     InstructorsModule,
     FilesModule,

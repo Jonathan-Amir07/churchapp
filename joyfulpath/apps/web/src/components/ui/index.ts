@@ -7,8 +7,6 @@ export { BadgeTag, type BadgeTagProps } from './BadgeTag';
 export { Skeleton, LessonCardSkeleton, type SkeletonProps } from './Skeleton';
 export { Modal, type ModalProps } from './Modal';
 export { ToastContainer } from './Toast';
-export { QRScanner, type ScanResult } from './QRScanner';
-export { ThemeToggle } from './ThemeToggle';
 export { NotificationBell } from './NotificationBell';
 export { EmptyState, NoLessonsState, NoHomeworkState, NoNotificationsState, NoStudentsState, ErrorState } from './EmptyState';
 export { LoadingSpinner, PageLoadingState, InlineLoadingState } from './LoadingSpinner';

@@ -1,42 +1,48 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { AllExceptionsFilter } from './common/filters/http-exception.filter';
-import { NullToEmptyInterceptor } from './common/interceptors/null-to-empty.interceptor';
 import helmet from 'helmet';
+import { AppModule } from './app.module';
+import { configureApp } from './app.setup';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const config = app.get(ConfigService);
+  const isProduction = config.get('NODE_ENV') === 'production';
 
-  // Security: HTTP headers
+  // Behind a reverse proxy in production: needed for correct client IPs
+  // (rate limiting) and secure cookies.
+  if (isProduction) app.set('trust proxy', 1);
+
   app.use(helmet());
 
-  // CORS: Allow frontend origins
-  const allowedOrigins = process.env.CORS_ORIGINS
-    ? process.env.CORS_ORIGINS.split(',')
-    : ['http://localhost:3000', 'http://localhost:3001'];
   app.enableCors({
-    origin: allowedOrigins,
+    origin: config
+      .get<string>('CORS_ORIGINS', 'http://localhost:3000')
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean),
     credentials: true,
   });
 
-  // Validation & Error Handling
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-  app.useGlobalFilters(new AllExceptionsFilter());
-  app.useGlobalInterceptors(new NullToEmptyInterceptor());
-  app.setGlobalPrefix('api');
+  configureApp(app);
 
-  // Swagger setup
-  const config = new DocumentBuilder()
-    .setTitle('JoyfulPath API')
-    .setDescription('The JoyfulPath Backend API')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document);
+  // API documentation is a development aid; it is not exposed in production.
+  if (!isProduction) {
+    const swagger = new DocumentBuilder()
+      .setTitle('Nwesl w Nwasl ll Sama API')
+      .setDescription('Sunday School platform backend API')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
+    SwaggerModule.setup(
+      'api/docs',
+      app,
+      SwaggerModule.createDocument(app, swagger),
+    );
+  }
 
-  await app.listen(process.env.PORT || 3001);
+  await app.listen(config.get<number>('PORT', 3001));
 }
-bootstrap();
+void bootstrap();

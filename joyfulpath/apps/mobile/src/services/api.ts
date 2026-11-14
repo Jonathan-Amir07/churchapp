@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 
 // For Android Emulator, localhost is 10.0.2.2. For iOS Simulator, localhost is localhost.
 // Replace with your actual local IP address when testing on a physical device.
-export const API_URL = Platform.OS === 'android' ? 'http://10.0.2.2:3000/api' : 'http://localhost:3000/api';
+export const API_URL = Platform.OS === 'android' ? 'http://10.0.2.2:3001/api' : 'http://localhost:3001/api';
 
 const api = axios.create({
   baseURL: API_URL,

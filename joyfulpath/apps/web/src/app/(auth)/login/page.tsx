@@ -64,7 +64,17 @@ export default function LoginPage() {
         } else {
           errorData = { message: currentLocale === 'en' ? 'Server error occurred. Please try again.' : 'حدث خطأ في الخادم. حاول مرة أخرى.' };
         }
-        addToast(errorData.message || t('invalidCredentials'), 'error');
+        const tooMany = currentLocale === 'en'
+          ? 'Too many attempts. Please wait a minute.'
+          : 'محاولات كثيرة. انتظر دقيقة ثم حاول مرة أخرى.';
+        addToast(
+          res.status === 401
+            ? t('invalidCredentials')
+            : res.status === 429
+              ? tooMany
+              : errorData.message || t('invalidCredentials'),
+          'error',
+        );
       } else {
         if (!isJson) {
           throw new Error('Server returned non-JSON response');
@@ -73,27 +83,27 @@ export default function LoginPage() {
         addToast(tCommon('success'), 'success');
         
         // Save token
-        document.cookie = `ACCESS_TOKEN=${data.access_token}; path=/; max-age=${2 * 60 * 60}`;
+        // Nothing to store here: the API response sets an HttpOnly session cookie.
         
         const user = data.user;
         if (user.forcePasswordChange) {
-          document.cookie = `HAS_CHANGED_PASSWORD=false; path=/`;
-          router.refresh();
-          router.push('/change-password');
+          window.location.assign('/change-password');
           return;
         }
 
         const userRole = user.role;
         
         const redirectPath =
-          (userRole === 'admin' || userRole === 'instructor' || userRole === 'priest')
-            ? `/admin/dashboard`
-            : userRole === 'parent'
-            ? `/parent/dashboard`
-            : `/student/dashboard`;
+          ({
+            admin: '/admin/dashboard',
+            priest: '/priest/dashboard',
+            instructor: '/instructor/dashboard',
+            parent: '/parent/dashboard',
+            student: '/student/dashboard',
+          } as Record<string, string>)[userRole] || '/student/dashboard';
 
-        router.refresh();
-        router.push(redirectPath);
+        // Full navigation so the server layout reads the new session.
+        window.location.assign(redirectPath);
       }
     } catch (err: any) {
       console.error('Login submit error:', err);
@@ -249,6 +259,7 @@ export default function LoginPage() {
           </form>
 
           {/* Quick Demo Login Pills */}
+          {process.env.NODE_ENV !== 'production' && (
           <div className="mt-8 pt-6 border-t border-outline-variant/60">
             <p className="text-xs font-black uppercase tracking-wider text-on-surface-variant mb-3 text-center">
               {currentLocale === 'en' ? '⚡ 1-Click Quick Demo Logins' : '⚡ تسجيل دخول تجريبي سريع بنقرة واحدة'}
@@ -280,6 +291,7 @@ export default function LoginPage() {
               {currentLocale === 'en' ? 'Password for all demo accounts: password123' : 'كلمة المرور لجميع الحسابات التجريبية: password123'}
             </p>
           </div>
+          )}
 
         </div>
       </Card>

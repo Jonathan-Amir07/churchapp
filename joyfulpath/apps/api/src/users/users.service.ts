@@ -1,212 +1,290 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
-import { Prisma, User } from '@joyfulpath/database';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@joyfulpath/database';
 import * as bcrypt from 'bcryptjs';
+import { PrismaService } from '../prisma/prisma.service';
+import { AccessService } from '../common/access.service';
+import { AuthUser, isSupervisor } from '../common/auth-user';
+import { PUBLIC_USER_SELECT } from '../common/user-select';
+import {
+  BCRYPT_ROUNDS,
+  generateTemporaryPassword,
+} from '../common/password.util';
+import {
+  CreateUserDto,
+  ListUsersQueryDto,
+  UpdateProfileDto,
+  UpdateUserDto,
+} from './dto/create-user.dto';
+
+const contains = (value: string) => ({
+  contains: value,
+  mode: 'insensitive' as const,
+});
 
 @Injectable()
 export class UsersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: AccessService,
+  ) {}
 
-  async create(data: Prisma.UserCreateInput): Promise<User> {
-    return this.prisma.user.create({ data });
+  /** Admin / priest create a staff, parent or student account. */
+  async create(dto: CreateUserDto, currentUser: AuthUser) {
+    // Only an admin may create another admin or a priest.
+    if (['admin', 'priest'].includes(dto.role) && currentUser.role !== 'admin') {
+      throw new ForbiddenException('Only an admin can create this role');
+    }
+
+    const existing = await this.prisma.user.findFirst({
+      where: { username: { equals: dto.username, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (existing) throw new ConflictException('Username already exists');
+
+    const temporaryPassword = dto.password ? null : generateTemporaryPassword();
+    const passwordHash = await bcrypt.hash(
+      dto.password ?? temporaryPassword!,
+      BCRYPT_ROUNDS,
+    );
+
+    const user = await this.prisma.user.create({
+      data: {
+        username: dto.username,
+        firstName: dto.firstName,
+        lastName: dto.lastName,
+        displayName: dto.displayName || `${dto.firstName} ${dto.lastName}`,
+        email: dto.email || null,
+        phone: dto.phone,
+        role: dto.role,
+        passwordHash,
+        accountStatus: 'active',
+        isActive: true,
+        forcePasswordChange: true,
+        isProfileComplete: dto.role !== 'student',
+      },
+      select: PUBLIC_USER_SELECT,
+    });
+
+    // The temporary password is returned exactly once and never stored.
+    return { ...user, temporaryPassword };
   }
 
-  async findAll(currentUser: any, query: any) {
-    const {
-      name,
-      username,
-      phone,
-      school,
-      address,
-      page = 1,
-      limit = 10,
-      sortBy = 'createdAt',
-      sortDesc = 'true',
-    } = query;
-    const where: Prisma.UserWhereInput = {};
+  async findAll(currentUser: AuthUser, query: ListUsersQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const and: Prisma.UserWhereInput[] = [{ deletedAt: null }];
 
-    // Advanced search filters
-    if (name) {
-      where.OR = [
-        { firstName: { contains: name } },
-        { lastName: { contains: name } },
-        { displayName: { contains: name } },
-      ];
+    const nameSearch = query.search || query.name;
+    if (nameSearch) {
+      and.push({
+        OR: [
+          { firstName: contains(nameSearch) },
+          { lastName: contains(nameSearch) },
+          { displayName: contains(nameSearch) },
+          ...(query.search ? [{ username: contains(nameSearch) }] : []),
+        ],
+      });
     }
-    if (username) where.username = { contains: username };
-    if (phone) where.phone = { contains: phone };
-    if (school) where.school = { contains: school };
-    if (address) where.address = { contains: address };
+    if (query.username) and.push({ username: contains(query.username) });
+    if (query.phone) and.push({ phone: contains(query.phone) });
+    if (query.school) and.push({ school: contains(query.school) });
+    if (query.address) and.push({ address: contains(query.address) });
+    if (query.role) and.push({ role: query.role });
 
-    // Role-based visibility
-    if (currentUser.role === 'student') {
-      where.id = currentUser.userId;
-    } else if (currentUser.role === 'parent') {
-      const parentUser = await this.prisma.user.findUnique({
-        where: { id: currentUser.userId },
+    // Role-based visibility: only supervisors see every account.
+    if (!isSupervisor(currentUser.role)) {
+      and.push({
+        OR: [
+          { id: currentUser.userId },
+          await this.access.visibleStudentsWhere(currentUser),
+        ],
       });
-      if (parentUser?.familyId) {
-        where.familyId = parentUser.familyId;
-      } else {
-        where.id = currentUser.userId; // fallback if no family
-      }
-    } else if (currentUser.role === 'instructor') {
-      const classes = await this.prisma.class.findMany({
-        where: { createdBy: currentUser.userId },
-      });
-      const classIds = classes.map((c) => c.id);
-      where.classMembers = {
-        some: { classId: { in: classIds } },
-      };
     }
 
-    const skip = (Number(page) - 1) * Number(limit);
-    const take = Number(limit);
-    const orderBy = { [sortBy]: sortDesc === 'true' ? 'desc' : 'asc' };
-
-    const [data, total] = await Promise.all([
-      this.prisma.user.findMany({ where, skip, take, orderBy }),
+    const where: Prisma.UserWhereInput = { AND: and };
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        select: PUBLIC_USER_SELECT,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: {
+          [query.sortBy ?? 'createdAt']:
+            query.sortDesc === 'false' ? 'asc' : 'desc',
+        },
+      }),
       this.prisma.user.count({ where }),
     ]);
 
-    return { data, total, page: Number(page), limit: take };
+    return {
+      data,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
   }
 
-  async completeProfile(id: string, data: any): Promise<User> {
-    return this.prisma.user.update({
-      where: { id },
-      data: {
-        ...data,
-        isProfileComplete: true,
-      },
+  async findMe(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: PUBLIC_USER_SELECT,
     });
+    if (!user) throw new NotFoundException('User not found');
+    return user;
   }
 
-  async getSiblings(id: string, currentUser?: any): Promise<User[]> {
-    if (currentUser) {
-      await this.verifyUserAccess(id, currentUser);
-    }
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user || !user.familyId) return [];
+  /** A user may read themselves; otherwise the target must be a visible student. */
+  private async assertCanRead(currentUser: AuthUser, id: string) {
+    if (isSupervisor(currentUser.role) || currentUser.userId === id) return;
+    await this.access.assertCanAccessStudent(currentUser, id);
+  }
 
+  async findOne(id: string, currentUser: AuthUser) {
+    await this.assertCanRead(currentUser, id);
+    const user = await this.prisma.user.findFirst({
+      where: { id, deletedAt: null },
+      select: PUBLIC_USER_SELECT,
+    });
+    if (!user) throw new NotFoundException('User not found');
+    return user;
+  }
+
+  async getSiblings(id: string, currentUser: AuthUser) {
+    await this.assertCanRead(currentUser, id);
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { familyId: true },
+    });
+    if (!user?.familyId) return [];
     return this.prisma.user.findMany({
       where: {
         familyId: user.familyId,
         id: { not: id },
         role: 'student',
+        deletedAt: null,
       },
+      select: PUBLIC_USER_SELECT,
     });
   }
 
-  async findOne(id: string, currentUser?: any): Promise<User | null> {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user || !currentUser) return user;
-
-    await this.verifyUserAccess(id, currentUser, user);
-    return user;
+  private profileData(dto: UpdateProfileDto): Prisma.UserUpdateInput {
+    const { dateOfBirth, email, ...rest } = dto;
+    return {
+      ...rest,
+      ...(email !== undefined ? { email: email || null } : {}),
+      ...(dateOfBirth !== undefined
+        ? { dateOfBirth: new Date(dateOfBirth) }
+        : {}),
+    };
   }
 
-  async findMe(id: string) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new Error('Not found');
-
-    delete (user as any).passwordHash;
-    delete (user as any).pinHash;
-    return user;
-  }
-
-  private async verifyUserAccess(
-    id: string,
-    currentUser: any,
-    userObj?: User | null,
+  /** Any user updating their own profile. Privileged fields cannot be set here. */
+  async updateOwnProfile(
+    userId: string,
+    dto: UpdateProfileDto,
+    markComplete = false,
   ) {
-    if (['admin', 'priest'].includes(currentUser.role)) return;
-    if (currentUser.userId === id) return;
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...this.profileData(dto),
+        ...(markComplete ? { isProfileComplete: true } : {}),
+      },
+      select: PUBLIC_USER_SELECT,
+    });
+  }
 
-    const user =
-      userObj || (await this.prisma.user.findUnique({ where: { id } }));
-    if (!user) throw new Error('Not found');
+  /** Admin / priest editing any account, including role and status. */
+  async adminUpdate(id: string, dto: UpdateUserDto, currentUser: AuthUser) {
+    const target = await this.prisma.user.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, role: true },
+    });
+    if (!target) throw new NotFoundException('User not found');
 
-    if (currentUser.role === 'parent') {
-      const parent = await this.prisma.user.findUnique({
-        where: { id: currentUser.userId },
-      });
-      if (parent?.familyId === user.familyId) return;
-      throw new Error("Forbidden: Cannot access another family's data");
+    const { username, role, isActive, ...profile } = dto;
+    const touchesPrivileged =
+      ['admin', 'priest'].includes(target.role) ||
+      (role !== undefined && ['admin', 'priest'].includes(role));
+    if (touchesPrivileged && currentUser.role !== 'admin') {
+      throw new ForbiddenException(
+        'Only an admin can change admin or priest accounts',
+      );
     }
-
-    if (currentUser.role === 'instructor') {
-      const classes = await this.prisma.class.findMany({
-        where: { createdBy: currentUser.userId },
-      });
-      const classIds = classes.map((c) => c.id);
-      const isMember = await this.prisma.classMember.findFirst({
-        where: { userId: id, classId: { in: classIds } },
-      });
-      if (isMember) return;
-      throw new Error(
-        'Forbidden: Cannot access a student outside your assigned classes',
+    if (id === currentUser.userId && (role !== undefined || isActive === false)) {
+      throw new ForbiddenException(
+        'You cannot change your own role or deactivate yourself',
       );
     }
 
-    throw new Error('Forbidden');
-  }
-
-  async findByUsernameOrEmail(identifier: string): Promise<User | null> {
-    return this.prisma.user.findFirst({
-      where: {
-        OR: [{ username: identifier }, { email: identifier }],
-      },
-    });
-  }
-
-  async update(
-    id: string,
-    data: Prisma.UserUpdateInput,
-    currentUser?: any,
-  ): Promise<User> {
-    if (currentUser) {
-      if (currentUser.role === 'instructor') {
-        throw new Error('Forbidden: Instructors cannot modify users');
-      }
-      if (currentUser.role === 'parent') {
-        const parent = await this.prisma.user.findUnique({
-          where: { id: currentUser.userId },
-        });
-        const target = await this.prisma.user.findUnique({ where: { id } });
-        if (parent?.familyId !== target?.familyId) {
-          throw new Error("Forbidden: Cannot modify another family's data");
-        }
-      }
-      if (currentUser.role === 'student' && currentUser.userId !== id) {
-        throw new Error(
-          'Forbidden: Students can only modify their own profile',
-        );
-      }
-      // Security: Students cannot modify restricted fields
-      if (currentUser.role === 'student') {
-        delete data.role;
-        delete data.isActive;
-        delete data.totalXp;
-        delete data.totalPoints;
-      }
-    }
-    return this.prisma.user.update({ where: { id }, data });
-  }
-
-  async resetPassword(id: string, newPass: string): Promise<User> {
-    const passwordHash = await bcrypt.hash(newPass, 10);
     return this.prisma.user.update({
       where: { id },
-      data: { passwordHash, forcePasswordChange: true },
+      data: {
+        ...this.profileData(profile),
+        ...(username !== undefined ? { username } : {}),
+        ...(role !== undefined ? { role } : {}),
+        ...(isActive !== undefined ? { isActive } : {}),
+      },
+      select: PUBLIC_USER_SELECT,
     });
   }
 
-  async remove(id: string, currentUser?: any): Promise<User> {
-    if (currentUser && !['admin', 'priest'].includes(currentUser.role)) {
-      throw new Error('Forbidden: Only admin/priest can remove users');
+  async adminResetPassword(
+    id: string,
+    currentUser: AuthUser,
+    password?: string,
+  ) {
+    const target = await this.prisma.user.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, role: true, username: true },
+    });
+    if (!target) throw new NotFoundException('User not found');
+    if (
+      ['admin', 'priest'].includes(target.role) &&
+      currentUser.role !== 'admin'
+    ) {
+      throw new ForbiddenException(
+        'Only an admin can reset this account password',
+      );
     }
-    // Soft delete
+
+    const temporaryPassword = password ? null : generateTemporaryPassword();
+    await this.prisma.user.update({
+      where: { id },
+      data: {
+        passwordHash: await bcrypt.hash(
+          password ?? temporaryPassword!,
+          BCRYPT_ROUNDS,
+        ),
+        forcePasswordChange: true,
+      },
+    });
+    return { id, username: target.username, temporaryPassword };
+  }
+
+  /** Soft delete: the account is archived and its history is preserved. */
+  async remove(id: string, currentUser: AuthUser) {
+    if (id === currentUser.userId) {
+      throw new ForbiddenException('You cannot delete your own account');
+    }
+    const target = await this.prisma.user.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, role: true },
+    });
+    if (!target) throw new NotFoundException('User not found');
+    if (
+      ['admin', 'priest'].includes(target.role) &&
+      currentUser.role !== 'admin'
+    ) {
+      throw new ForbiddenException('Only an admin can delete this account');
+    }
+
     return this.prisma.user.update({
       where: { id },
       data: {
@@ -214,6 +292,7 @@ export class UsersService {
         accountStatus: 'archived',
         deletedAt: new Date(),
       },
+      select: PUBLIC_USER_SELECT,
     });
   }
 }

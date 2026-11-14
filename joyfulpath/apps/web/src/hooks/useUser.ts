@@ -1,10 +1,16 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useMemo } from 'react';
+import { useUserContext } from '@/components/providers/UserProvider';
+import type { SessionUser } from '@/lib/session';
 
+/**
+ * Shape used across the dashboard components. The snake_case fields are kept
+ * because many existing screens read them; all values now come from the API.
+ */
 export interface UserProfile {
   id: string;
-  email: string;
+  email: string | null;
   username: string;
   first_name: string;
   last_name: string;
@@ -16,55 +22,43 @@ export interface UserProfile {
   total_points: number;
   current_streak: number;
   longest_streak: number;
-  active_title: string | null;
-  active_avatar_frame: string | null;
-  active_profile_theme: string | null;
+  level_number: number | null;
+  level_title: string | null;
 }
 
+function toProfile(user: SessionUser): UserProfile {
+  return {
+    id: user.id,
+    email: user.email,
+    username: user.username,
+    first_name: user.firstName,
+    last_name: user.lastName,
+    display_name: user.displayName,
+    avatar_url: user.avatarUrl,
+    role: user.role,
+    locale: user.locale,
+    total_xp: user.totalXp,
+    total_points: user.totalPoints,
+    current_streak: user.currentStreak,
+    longest_streak: user.longestStreak,
+    level_number: user.currentLevel?.levelNumber ?? null,
+    level_title: user.currentLevel?.titleAr ?? user.currentLevel?.title ?? null,
+  };
+}
+
+/**
+ * The signed-in user. Must be used inside the dashboard layout, which provides
+ * the user from the server. `refresh()` re-reads it after XP / points change.
+ */
 export function useUser() {
-  const [user, setUser] = useState<any>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const context = useUserContext();
+  const user = context?.user ?? null;
+  const profile = useMemo(() => (user ? toProfile(user) : null), [user]);
 
-  useEffect(() => {
-    function getSession() {
-      const match = document.cookie.match(new RegExp('(^| )ACCESS_TOKEN=([^;]+)'));
-      if (match) {
-        const token = match[2];
-        try {
-          const parts = token.split('.');
-          if (parts.length === 3) {
-            const payload = JSON.parse(atob(parts[1]));
-            setUser(payload);
-            
-            setProfile({
-              id: payload.sub,
-              email: payload.email,
-              username: payload.username,
-              role: payload.role,
-              first_name: payload.username,
-              last_name: '',
-              display_name: payload.username,
-              avatar_url: null,
-              locale: 'en',
-              total_xp: 0,
-              total_points: 0,
-              current_streak: 0,
-              longest_streak: 0,
-              active_title: null,
-              active_avatar_frame: null,
-              active_profile_theme: null
-            });
-          }
-        } catch (e) {
-          console.warn('Failed to parse JWT in useUser', e);
-        }
-      }
-      setLoading(false);
-    }
-
-    getSession();
-  }, []);
-
-  return { user, profile, loading };
+  return {
+    user,
+    profile,
+    loading: context?.loading ?? false,
+    refresh: context?.refresh ?? (async () => undefined),
+  };
 }

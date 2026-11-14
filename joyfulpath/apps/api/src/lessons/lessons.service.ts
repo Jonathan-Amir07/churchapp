@@ -4,6 +4,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isSupervisor } from '../common/auth-user';
 import { CreateLessonDto } from './dto/create-lesson.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { AddAttachmentDto } from './dto/add-attachment.dto';
@@ -37,7 +38,7 @@ export class LessonsService {
 
   async create(createLessonDto: CreateLessonDto, userId: string, role: string) {
     // Only instructors/admins can create lessons
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException(
         'Only instructors or admins can create lessons',
       );
@@ -78,7 +79,7 @@ export class LessonsService {
   }
 
   async findAllForUser(userId: string, role: string) {
-    if (role === 'admin') {
+    if (isSupervisor(role)) {
       return this.prisma.lesson.findMany({
         where: { deletedAt: null },
         orderBy: { orderIndex: 'asc' },

@@ -2,128 +2,29 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
 
 /**
- * Role hierarchy for route-level access control.
- * This mirrors the definitions in lib/rbac.ts but runs in Edge middleware
- * (no Prisma access), so we use simple string checks.
+ * Route-level access control. This is a first line of defence that keeps
+ * people out of areas that are not theirs; the API enforces every permission
+ * again on each request, and the dashboard layout confirms the session with it.
  */
 
-// Roles that can access /admin/* dashboard pages
-const ADMIN_DASHBOARD_ROLES = ['admin'];
+type Role = 'admin' | 'priest' | 'instructor' | 'parent' | 'student';
 
-// Roles that can access /priest/* dashboard pages
-const PRIEST_DASHBOARD_ROLES = ['priest', 'admin'];
-
-// Roles that can access /instructor/* dashboard pages
-const INSTRUCTOR_DASHBOARD_ROLES = ['instructor', 'admin', 'priest'];
-
-// Admin pages blocked for instructors (user management, system settings, etc.)
-const INSTRUCTOR_BLOCKED_ADMIN_PATHS = [
-  '/admin/users',
-  '/admin/settings',
-  '/admin/approvals',
-  '/admin/permissions',
-  '/admin/files',
+/** Which roles may open each dashboard area. */
+const AREA_ROLES: { prefix: string; roles: Role[] }[] = [
+  { prefix: '/admin', roles: ['admin'] },
+  { prefix: '/priest', roles: ['priest', 'admin'] },
+  { prefix: '/instructor', roles: ['instructor'] },
+  { prefix: '/parent', roles: ['parent'] },
+  { prefix: '/student', roles: ['student'] },
+  // Shared student profile page; the API decides which students are visible.
+  { prefix: '/students', roles: ['admin', 'priest', 'instructor', 'parent'] },
+  { prefix: '/complete-profile', roles: ['student'] },
 ];
 
-// Priest-only admin pages (system-level management)
-const PRIEST_ONLY_ADMIN_PATHS = [
-  '/admin/settings',
-  '/admin/permissions',
-];
+/** Pages that require a signed-in user of any role. */
+const AUTHENTICATED_ONLY = ['/change-password'];
 
-export default async function proxy(request: NextRequest) {
-  const response = NextResponse.next({
-    request: {
-      headers: request.headers,
-    },
-  });
-
-  let user: any = null;
-
-  // Always check for a real token
-  const token = request.cookies.get('ACCESS_TOKEN')?.value;
-  if (token) {
-    try {
-      const secret = new TextEncoder().encode(process.env.JWT_SECRET || 'super-secret-jwt-key');
-      const { payload } = await jwtVerify(token, secret);
-      user = payload;
-    } catch (e) {
-      console.warn('Failed to verify JWT in middleware', e);
-    }
-  }
-
-  const pathname = request.nextUrl.pathname;
-  const isAuth = !!user;
-  const userRole = user?.role || 'student';
-
-  // ─── 1. Redirect logged-in users away from /login only (Keep / public for landing page) ───
-  if (token && isAuth && pathname === '/login') {
-    const redirectPath = getRoleDashboard(userRole);
-    return NextResponse.redirect(new URL(redirectPath, request.url));
-  }
-
-  // ─── Profile Completion Flow ─────────────────────────────────────────────────
-  if (isAuth && userRole === 'student') {
-    if (user?.isProfileComplete === false && pathname !== '/complete-profile') {
-      return NextResponse.redirect(new URL('/complete-profile', request.url));
-    }
-    if (user?.isProfileComplete === true && pathname === '/complete-profile') {
-      return NextResponse.redirect(new URL('/student/dashboard', request.url));
-    }
-  }
-
-  // ─── 2. Protect dashboard route segments ───────────────────────────────────
-  const isAdminRoute = pathname.startsWith('/admin');
-  const isStudentRoute = pathname.startsWith('/student');
-  const isParentRoute = pathname.startsWith('/parent');
-
-  if (isAdminRoute || isStudentRoute || isParentRoute) {
-    // Must be authenticated
-    if (!isAuth) {
-      return NextResponse.redirect(new URL('/login', request.url));
-    }
-
-    // ── /admin/* access ──
-    if (isAdminRoute) {
-      if (!ADMIN_DASHBOARD_ROLES.includes(userRole)) {
-        return NextResponse.redirect(new URL(getRoleDashboard(userRole), request.url));
-      }
-    }
-
-    // ── /priest/* access ──
-    const isPriestRoute = pathname.startsWith('/priest');
-    if (isPriestRoute) {
-      if (!PRIEST_DASHBOARD_ROLES.includes(userRole)) {
-        return NextResponse.redirect(new URL(getRoleDashboard(userRole), request.url));
-      }
-    }
-
-    // ── /instructor/* access ──
-    const isInstructorRoute = pathname.startsWith('/instructor');
-    if (isInstructorRoute) {
-      if (!INSTRUCTOR_DASHBOARD_ROLES.includes(userRole)) {
-        return NextResponse.redirect(new URL(getRoleDashboard(userRole), request.url));
-      }
-    }
-
-    // ── /parent/* access ── only parents (and priest/admin for impersonation)
-    if (isParentRoute && userRole !== 'parent' && userRole !== 'admin' && userRole !== 'priest') {
-      return NextResponse.redirect(new URL(getRoleDashboard(userRole), request.url));
-    }
-
-    // ── /student/* access ── students + admin-level users for observation
-    if (isStudentRoute && userRole !== 'student' && userRole !== 'admin' && userRole !== 'priest' && userRole !== 'instructor') {
-      return NextResponse.redirect(new URL(getRoleDashboard(userRole), request.url));
-    }
-  }
-
-  return response;
-}
-
-/**
- * Returns the default dashboard path for a given role.
- */
-function getRoleDashboard(role: string): string {
+function dashboardFor(role: string): string {
   switch (role) {
     case 'admin':
       return '/admin/dashboard';
@@ -133,10 +34,50 @@ function getRoleDashboard(role: string): string {
       return '/instructor/dashboard';
     case 'parent':
       return '/parent/dashboard';
-    case 'student':
     default:
       return '/student/dashboard';
   }
+}
+
+const matches = (pathname: string, prefix: string) =>
+  pathname === prefix || pathname.startsWith(`${prefix}/`);
+
+async function readRole(request: NextRequest): Promise<Role | null> {
+  const token = request.cookies.get('ACCESS_TOKEN')?.value;
+  const secret = process.env.JWT_SECRET;
+  // Without a configured secret nobody is treated as signed in.
+  if (!token || !secret) return null;
+  try {
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret));
+    return (payload.role as Role) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export default async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const role = await readRole(request);
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-pathname', pathname);
+  const next = () => NextResponse.next({ request: { headers: requestHeaders } });
+  const redirectTo = (path: string) =>
+    NextResponse.redirect(new URL(path, request.url));
+
+  // Signed-in users do not need the login page.
+  if (role && pathname === '/login') return redirectTo(dashboardFor(role));
+
+  const area = AREA_ROLES.find((a) => matches(pathname, a.prefix));
+  const needsAuth =
+    !!area || AUTHENTICATED_ONLY.some((p) => matches(pathname, p));
+
+  if (needsAuth && !role) return redirectTo('/login');
+  if (area && role && !area.roles.includes(role)) {
+    return redirectTo(dashboardFor(role));
+  }
+
+  return next();
 }
 
 export const config = {

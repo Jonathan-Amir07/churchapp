@@ -14,6 +14,7 @@ import { StoreService } from './store.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { RewardDto } from './dto/reward.dto';
 
 @Controller('store')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -25,7 +26,7 @@ export class StoreController {
     return this.storeService.getRewards();
   }
 
-  @Roles('student', 'admin', 'instructor', 'priest')
+  @Roles('student')
   @Post('redeem/:id')
   redeemReward(@Request() req: any, @Param('id') id: string) {
     // If instructor is doing it, they would need a studentId payload, but currently it's hardcoded to req.user.userId.
@@ -33,6 +34,12 @@ export class StoreController {
     return this.storeService.redeemReward(id, req.user.userId);
   }
 
+  @Get('redemptions/mine')
+  getMyRedemptions(@Request() req: any) {
+    return this.storeService.getMyRedemptions(req.user.userId);
+  }
+
+  @Roles('admin', 'instructor', 'priest')
   @Get('redemptions/pending')
   getPendingRedemptions(@Request() req: any) {
     return this.storeService.getPendingRedemptions(
@@ -75,7 +82,7 @@ export class StoreController {
 
   @Roles('admin', 'instructor', 'priest')
   @Post('rewards')
-  createReward(@Request() req: any, @Body() body: any) {
+  createReward(@Request() req: any, @Body() body: RewardDto) {
     return this.storeService.createReward(body, req.user.userId, req.user.role);
   }
 
@@ -84,7 +91,7 @@ export class StoreController {
   updateReward(
     @Request() req: any,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: RewardDto,
   ) {
     return this.storeService.updateReward(
       id,

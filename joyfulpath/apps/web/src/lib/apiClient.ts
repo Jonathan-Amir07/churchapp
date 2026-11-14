@@ -92,11 +92,12 @@ export const apiClient = {
     return this.fetch(endpoint, { ...options, method: 'GET' });
   },
 
-  post(endpoint: string, body?: any, options?: Omit<ApiOptions, 'method' | 'body'>) {
+  post(endpoint: string, body?: any, options?: Omit<ApiOptions, 'method'>) {
     return this.fetch(endpoint, {
       ...options,
       method: 'POST',
-      body: body ? JSON.stringify(body) : undefined,
+      // FormData (file uploads) is sent as is; the browser sets the boundary.
+      body: body instanceof FormData ? body : body ? JSON.stringify(body) : options?.body,
     });
   },
 

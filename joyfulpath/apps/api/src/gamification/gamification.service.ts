@@ -123,8 +123,8 @@ export class GamificationService {
           }
         }
       });
-    } catch (error) {
-      if (error.code === 'P2002') {
+    } catch (error: any) {
+      if (error?.code === 'P2002') {
         this.logger.warn(
           `Duplicate XP grant prevented for user ${userId}, source: ${source}, sourceId: ${sourceId}`,
         );
@@ -244,6 +244,146 @@ export class GamificationService {
     }
   }
 
+  /**
+   * Everything the student dashboard shows about progress. The numbers come
+   * straight from the database; the client never computes its own balance.
+   */
+  async getSummary(userId: string) {
+    const [user, levels, achievements, earned, recent, counts] =
+      await Promise.all([
+        this.prisma.user.findUnique({
+          where: { id: userId },
+          select: {
+            id: true,
+            displayName: true,
+            totalXp: true,
+            totalPoints: true,
+            currentStreak: true,
+            longestStreak: true,
+          },
+        }),
+        this.prisma.level.findMany({ orderBy: { minXp: 'asc' } }),
+        this.prisma.achievement.findMany({ orderBy: { createdAt: 'asc' } }),
+        this.prisma.studentAchievement.findMany({
+          where: { userId },
+          select: { achievementId: true, earnedAt: true },
+        }),
+        this.prisma.xpEntry.findMany({
+          where: { userId },
+          orderBy: { createdAt: 'desc' },
+          take: 10,
+          select: { id: true, source: true, xpAmount: true, createdAt: true },
+        }),
+        Promise.all([
+          this.prisma.lessonProgress.count({
+            where: { userId, status: 'completed' },
+          }),
+          this.prisma.quizAttempt.findMany({
+            where: { studentId: userId, passed: true },
+            distinct: ['quizId'],
+            select: { quizId: true },
+          }),
+          this.prisma.taskSubmission.count({
+            where: { studentId: userId, status: 'approved' },
+          }),
+          this.prisma.attendance.count({
+            where: { userId, status: 'present' },
+          }),
+          this.prisma.attendance.count({ where: { userId } }),
+        ]),
+      ]);
+
+    const totalXp = user?.totalXp ?? 0;
+    let level = levels[0] ?? null;
+    for (const candidate of levels) {
+      if (totalXp >= candidate.minXp) level = candidate;
+    }
+    const nextLevel = level
+      ? (levels.find((l) => l.levelNumber === level!.levelNumber + 1) ?? null)
+      : null;
+    const span = level && nextLevel ? nextLevel.minXp - level.minXp : 0;
+    const earnedMap = new Map(earned.map((e) => [e.achievementId, e.earnedAt]));
+    const [lessonsCompleted, quizzesPassed, tasksApproved, present, sessions] =
+      counts;
+
+    return {
+      xp: totalXp,
+      points: user?.totalPoints ?? 0,
+      streak: user?.currentStreak ?? 0,
+      longestStreak: user?.longestStreak ?? 0,
+      level: level
+        ? {
+            number: level.levelNumber,
+            title: level.title,
+            titleAr: level.titleAr,
+            minXp: level.minXp,
+          }
+        : null,
+      nextLevel: nextLevel
+        ? {
+            number: nextLevel.levelNumber,
+            title: nextLevel.title,
+            titleAr: nextLevel.titleAr,
+            minXp: nextLevel.minXp,
+          }
+        : null,
+      levelProgress:
+        span > 0
+          ? Math.min(100, Math.round(((totalXp - level!.minXp) / span) * 100))
+          : 100,
+      xpToNextLevel: nextLevel ? Math.max(0, nextLevel.minXp - totalXp) : 0,
+      stats: {
+        lessonsCompleted,
+        quizzesPassed: quizzesPassed.length,
+        tasksApproved,
+        attendancePresent: present,
+        attendanceRate: sessions > 0 ? Math.round((present / sessions) * 100) : 0,
+      },
+      achievements: achievements.map((a) => ({
+        id: a.id,
+        key: a.key,
+        title: a.title,
+        description: a.description,
+        category: a.category,
+        earned: earnedMap.has(a.id),
+        earnedAt: earnedMap.get(a.id) ?? null,
+      })),
+      recentActivity: recent,
+    };
+  }
+
+  async getClassLeaderboard(classId: string) {
+    const members = await this.prisma.classMember.findMany({
+      where: {
+        classId,
+        role: 'student',
+        isActive: true,
+        user: { deletedAt: null, isActive: true },
+      },
+      select: {
+        user: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            displayName: true,
+            avatarUrl: true,
+            totalXp: true,
+            totalPoints: true,
+            currentStreak: true,
+            currentLevel: {
+              select: { levelNumber: true, title: true, titleAr: true },
+            },
+          },
+        },
+      },
+    });
+    return members
+      .map((m) => m.user)
+      .sort((a, b) => b.totalXp - a.totalXp)
+      .map((u, index) => ({ ...u, rank: index + 1 }));
+  }
+
   async getLeaderboard(type: 'xp' | 'points' | 'streak', limit: number = 50) {
     const orderBy =
       type === 'xp'
@@ -253,17 +393,21 @@ export class GamificationService {
           : { currentStreak: 'desc' };
 
     const users = await this.prisma.user.findMany({
-      where: { role: 'student', isActive: true },
+      where: { role: 'student', isActive: true, deletedAt: null },
       orderBy: orderBy as any,
       take: limit,
       select: {
         id: true,
         firstName: true,
         lastName: true,
+        displayName: true,
         avatarUrl: true,
         totalXp: true,
         totalPoints: true,
         currentStreak: true,
+        currentLevel: {
+          select: { levelNumber: true, title: true, titleAr: true },
+        },
       },
     });
 

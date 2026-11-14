@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isSupervisor } from '../common/auth-user';
 
 @Injectable()
 export class StoreService {
@@ -12,7 +13,7 @@ export class StoreService {
 
   async getRewards() {
     const rewards = await this.prisma.reward.findMany({
-      where: { isActive: true },
+      where: { isActive: true, deletedAt: null },
       orderBy: { costPoints: 'asc' }, // Order by costPoints now, costXp was removed or old
     });
 
@@ -53,11 +54,15 @@ export class StoreService {
         throw new BadRequestException('Out of stock');
       }
 
-      // Deduct Points
-      await tx.user.update({
-        where: { id: userId },
+      // Deduct points only while the balance still covers the cost, so two
+      // simultaneous requests can never overdraw the account.
+      const paid = await tx.user.updateMany({
+        where: { id: userId, totalPoints: { gte: reward.costPoints } },
         data: { totalPoints: { decrement: reward.costPoints } },
       });
+      if (paid.count === 0) {
+        throw new BadRequestException('Not enough Points');
+      }
 
       // Log point spending
       await tx.pointsTransaction.create({
@@ -72,10 +77,13 @@ export class StoreService {
       });
 
       if (reward.inventoryCount !== null) {
-        await tx.reward.update({
-          where: { id: rewardId },
+        const reserved = await tx.reward.updateMany({
+          where: { id: rewardId, inventoryCount: { gt: 0 } },
           data: { inventoryCount: { decrement: 1 } },
         });
+        if (reserved.count === 0) {
+          throw new BadRequestException('Out of stock');
+        }
       }
 
       // Create redemption
@@ -89,8 +97,38 @@ export class StoreService {
     });
   }
 
+  /** The caller's own reward requests, newest first. */
+  async getMyRedemptions(userId: string) {
+    const redemptions = await this.prisma.rewardRedemption.findMany({
+      where: { userId },
+      orderBy: { requestedAt: 'desc' },
+      include: {
+        reward: { select: { title: true, costPoints: true, metadata: true } },
+      },
+    });
+    return redemptions.map((r) => {
+      let meta: any = {};
+      try {
+        meta = JSON.parse(r.reward.metadata || '{}');
+      } catch {
+        meta = {};
+      }
+      return {
+        id: r.id,
+        rewardId: r.rewardId,
+        status: r.status,
+        createdAt: r.requestedAt.toISOString(),
+        reviewedAt: r.reviewedAt,
+        itemTitle: r.reward.title,
+        itemTitleAr: meta.titleAr,
+        icon: meta.icon,
+        pointsCost: r.reward.costPoints,
+      };
+    });
+  }
+
   async fulfillRedemption(redemptionId: string, userId: string, role: string) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException('Only instructors can fulfill rewards');
     }
 
@@ -98,6 +136,9 @@ export class StoreService {
       where: { id: redemptionId },
     });
     if (!redemption) throw new NotFoundException('Redemption not found');
+    if (redemption.status !== 'pending') {
+      throw new BadRequestException('Request is no longer pending');
+    }
 
     if (role === 'instructor') {
       await this.verifyInstructorStudentAccess(redemption.userId, userId);
@@ -114,7 +155,7 @@ export class StoreService {
   }
 
   async getPendingRedemptions(role: string, userId: string) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException(
         'Only instructors can view pending redemptions',
       );
@@ -166,7 +207,7 @@ export class StoreService {
   }
 
   async exportRedemptions(role: string, userId: string) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException('Only instructors can export redemptions');
     }
 
@@ -222,7 +263,7 @@ export class StoreService {
   }
 
   async createReward(data: any, userId: string, role: string) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException('Only instructors can create rewards');
     }
 
@@ -236,9 +277,9 @@ export class StoreService {
       data: {
         title: data.title,
         description: data.description,
-        type: data.type,
+        type: data.type || 'physical',
         imageUrl: data.imageUrl,
-        costXp: data.costPoints || data.pointsCost || 0,
+        costXp: 0,
         costPoints: data.costPoints || data.pointsCost || 0,
         inventoryCount:
           data.inventoryCount !== undefined ? data.inventoryCount : data.stock,
@@ -253,7 +294,7 @@ export class StoreService {
     userId: string,
     role: string,
   ) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException('Only instructors can update rewards');
     }
 
@@ -268,7 +309,7 @@ export class StoreService {
       description: data.description,
       type: data.type,
       imageUrl: data.imageUrl,
-      costXp: data.costPoints || data.pointsCost || 0,
+      costXp: 0,
       costPoints: data.costPoints || data.pointsCost || 0,
       inventoryCount:
         data.inventoryCount !== undefined ? data.inventoryCount : data.stock,
@@ -282,7 +323,7 @@ export class StoreService {
   }
 
   async deactivateReward(rewardId: string, userId: string, role: string) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException('Only instructors can delete rewards');
     }
     // Soft delete / deactivate
@@ -293,7 +334,7 @@ export class StoreService {
   }
 
   async rejectRedemption(redemptionId: string, userId: string, role: string) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException('Only instructors can reject rewards');
     }
 
@@ -327,14 +368,21 @@ export class StoreService {
         }
       }
 
-      // Mark as rejected
-      const updated = await tx.rewardRedemption.update({
-        where: { id: redemptionId },
+      // Mark as rejected only if it is still pending: this is what guarantees
+      // a single refund even if two reviewers click at the same time.
+      const changed = await tx.rewardRedemption.updateMany({
+        where: { id: redemptionId, status: 'pending' },
         data: {
           status: 'rejected',
           reviewedAt: new Date(),
           reviewedBy: userId,
         },
+      });
+      if (changed.count === 0) {
+        throw new BadRequestException('Request is no longer pending');
+      }
+      const updated = await tx.rewardRedemption.findUniqueOrThrow({
+        where: { id: redemptionId },
       });
 
       // Refund Points

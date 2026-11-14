@@ -122,7 +122,7 @@ export default function AdminEventsPage() {
     try {
       if (editingId) {
         const res = await fetch(`/api/events/${editingId}`, {
-          method: 'PUT',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(form)
         });

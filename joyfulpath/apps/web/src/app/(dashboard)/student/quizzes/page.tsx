@@ -4,14 +4,14 @@ import { useState, useEffect } from 'react';
 import { useTranslations, useLocale } from 'next-intl';
 import { Card, CardContent, CardTitle, CardDescription, Button, Modal, BadgeTag, PageTransition, HeroBanner, StaggerContainer, StaggerItem } from '@/components/ui';
 
-import { useAppStore } from '@/stores/app.store';
+import { useUser } from '@/hooks/useUser';
 
 export default function StudentQuizzes() {
   const tNav = useTranslations('nav');
   const tQuizzes = useTranslations('quizzes');
   const tCommon = useTranslations('common');
   const tGamification = useTranslations('gamification');
-  const { addXP, addPoints } = useAppStore();
+  const { refresh: refreshBalance } = useUser();
   const locale = useLocale();
 
   const [localQuizzes, setLocalQuizzes] = useState<any[]>([]);
@@ -125,10 +125,8 @@ export default function StudentQuizzes() {
           )
         );
 
-        if (isPassed) {
-          addXP(xpEarned);
-          addPoints(pointsEarned);
-        }
+        // XP and points are granted (once per quiz) by the server; re-read them.
+        void refreshBalance();
 
         setQuizResult({
           score: resultData.score || 0,

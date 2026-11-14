@@ -1,4 +1,4 @@
-// This is the Prisma schema for JoyfulPath - Sunday School Gamified Learning Platform
+// Prisma schema for Nwesl w Nwasl ll Sama (formerly JoyfulPath) - Sunday School platform
 // Docs: https://pris.ly/d/prisma-schema
 
 generator client {
@@ -6,7 +6,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -103,11 +103,14 @@ model User {
   deviceSessions          DeviceSession[]
   memoryVerses            MemoryVerse[]
   verseRevisions          VerseRevision[]
+  eventRsvps              EventRsvp[]
   familyAsFather          Family?               @relation("FamilyFather")
   familyAsMother          Family?               @relation("FamilyMother")
   family                  Family?               @relation("FamilyChildren", fields: [familyId], references: [id])
   deletedAt               DateTime?             @map("deleted_at")
 
+  @@index([role])
+  @@index([familyId])
   @@map("users")
 }
 
@@ -506,7 +509,23 @@ model Event {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
+  rsvps EventRsvp[]
+
   @@map("events")
+}
+
+model EventRsvp {
+  id        String   @id @default(uuid())
+  eventId   String   @map("event_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@index([userId])
+  @@map("event_rsvps")
 }
 
 model Announcement {

@@ -1,92 +1,86 @@
 'use client';
 
 import { useState } from 'react';
-import { Card, CardContent, Button, PageTransition, HeroBanner, StaggerContainer, StaggerItem } from '@/components/ui';
+import { useLocale } from 'next-intl';
+import { Card, CardContent, Button, PageTransition, BadgeTag } from '@/components/ui';
+import { useApi, useTr, formatDate } from '@/hooks/useApi';
+import { apiClient } from '@/lib/apiClient';
+import { useUser } from '@/hooks/useUser';
+import { useNotificationStore } from '@/stores/notifications.store';
 
+const STATUS: Record<string, [string, string]> = {
+  present: ['حاضر', 'Present'],
+  absent: ['غائب', 'Absent'],
+  late: ['متأخر', 'Late'],
+  excused: ['معتذر', 'Excused'],
+};
+
+/** Check in with the class code shown by the servant, and see your own history. */
 export default function StudentAttendancePage() {
+  const tr = useTr();
+  const locale = useLocale();
+  const addToast = useNotificationStore((s) => s.addToast);
+  const { refresh } = useUser();
+  const { data, mutate } = useApi<any>('/attendance/me', { revalidateOnFocus: true });
   const [token, setToken] = useState('');
-  const [checkedIn, setCheckedIn] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  const handleCheckIn = (e: React.FormEvent) => {
+  const checkIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    setCheckedIn(true);
+    setBusy(true);
+    try {
+      const res = await apiClient.post('/attendance/qr/scan', { token: token.trim() });
+      addToast(res.message || tr('تم تسجيل حضورك', 'Attendance recorded'), 'success');
+      setToken('');
+      await Promise.all([mutate(), refresh()]);
+    } catch {
+      addToast(tr('الكود غير صحيح أو انتهت صلاحيته، أو لست مسجلاً في هذا الفصل.', 'Invalid or expired code, or you are not in this class.'), 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <PageTransition className="space-y-6">
-      <HeroBanner
-        title="Class Check-in"
-        subtitle="Mark your attendance and earn XP!"
-        icon={
-          <span className="material-symbols-outlined text-secondary text-[24px]" style={{ fontVariationSettings: "'FILL' 1" }}>
-            fact_check
-          </span>
-        }
-      />
+    <PageTransition className="space-y-6 pb-20 md:pb-0">
+      <h1 className="text-3xl font-extrabold text-primary">{tr('تسجيل الحضور', 'Class check-in')}</h1>
 
-      <StaggerContainer className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <StaggerItem>
-          <Card className="border border-outline-variant bg-surface-container-lowest shadow-sm h-full">
-            <CardContent className="p-8 text-center space-y-6">
-              <div className="w-24 h-24 bg-primary/10 rounded-full flex items-center justify-center mx-auto text-primary">
-                <span className="material-symbols-outlined text-[48px]">qr_code_scanner</span>
-              </div>
-              
-              {!checkedIn ? (
-                <form onSubmit={handleCheckIn} className="space-y-4">
-                  <h3 className="font-bold text-on-surface">Enter Class Code</h3>
-                  <input 
-                    type="text" 
-                    required
-                    placeholder="e.g. A7B2" 
-                    value={token}
-                    onChange={e => setToken(e.target.value.toUpperCase())}
-                    className="w-full text-center text-2xl font-black tracking-widest p-4 border-2 border-outline-variant rounded-xl focus:border-primary focus:ring-0 uppercase bg-surface text-on-surface"
-                    maxLength={6}
-                  />
-                  <Button fullWidth variant="primary" type="submit" size="lg">Check In</Button>
-                </form>
-              ) : (
-                <div className="space-y-2 animate-[celebrate_0.6s_ease-out]">
-                  <h3 className="font-bold text-success text-xl flex items-center justify-center gap-2">
-                    <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
-                    Checked In!
-                  </h3>
-                  <p className="text-sm text-on-surface-variant">You've successfully marked your attendance for today.</p>
-                  <div className="mt-4 inline-flex items-center gap-2 bg-secondary/10 text-secondary font-bold px-4 py-2 rounded-full text-sm glow-gold">
-                    <span className="material-symbols-outlined text-[18px]" style={{ fontVariationSettings: "'FILL' 1" }}>stars</span>
-                    +20 XP Earned!
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </StaggerItem>
+      <div className="grid md:grid-cols-2 gap-6">
+        <Card className="border border-outline-variant bg-surface-container-lowest">
+          <CardContent className="p-6 space-y-4 text-center">
+            <span className="material-symbols-outlined text-[48px] text-primary">pin</span>
+            <form onSubmit={checkIn} className="space-y-3">
+              <h2 className="font-bold">{tr('اكتب كود الفصل الذي يعرضه الخادم', 'Enter the class code from your servant')}</h2>
+              <input
+                value={token}
+                onChange={(e) => setToken(e.target.value.toUpperCase())}
+                maxLength={10}
+                dir="ltr"
+                required
+                placeholder="A7B2C9D4E1"
+                className="w-full text-center text-2xl font-black tracking-widest p-4 border-2 border-outline-variant rounded-xl bg-surface uppercase"
+              />
+              <Button type="submit" variant="primary" fullWidth size="lg" loading={busy}>{tr('تسجيل الحضور', 'Check in')}</Button>
+            </form>
+          </CardContent>
+        </Card>
 
-        <StaggerItem>
-          <Card className="border border-outline-variant bg-surface-container-lowest shadow-sm h-full">
-            <CardContent className="p-6">
-              <h3 className="font-bold text-on-surface mb-4">Recent Attendance</h3>
-              <div className="space-y-3">
-                {[1, 2, 3]?.map(i => (
-                  <div key={i} className="flex justify-between items-center p-3 border border-outline-variant/50 rounded-lg bg-surface-container/50">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-success/10 text-success rounded flex items-center justify-center">
-                        <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>event_available</span>
-                      </div>
-                      <div>
-                        <p className="font-bold text-sm text-on-surface">Sunday School Class</p>
-                        <p className="text-xs text-on-surface-variant">Oct {14 - i}, 2026</p>
-                      </div>
-                    </div>
-                    <span className="text-xs font-bold text-secondary glow-gold">+20 XP</span>
-                  </div>
-                ))}
+        <Card className="border border-outline-variant bg-surface-container-lowest">
+          <CardContent className="p-6 space-y-3">
+            <div className="flex justify-between items-center">
+              <h2 className="font-extrabold">{tr('سجل حضورك', 'Your attendance')}</h2>
+              {data && <span className="font-black text-primary">{data.rate}%</span>}
+            </div>
+            {data?.records?.length ? data.records.slice(0, 10).map((r: any) => (
+              <div key={r.id} className="flex justify-between text-sm py-1.5 border-b border-outline-variant/40">
+                <span>{formatDate(r.date, locale)} · {r.class.name}</span>
+                <BadgeTag variant={r.status === 'present' ? 'success' : r.status === 'absent' ? 'error' : 'warning'}>
+                  {STATUS[r.status] ? tr(...STATUS[r.status]) : r.status}
+                </BadgeTag>
               </div>
-            </CardContent>
-          </Card>
-        </StaggerItem>
-      </StaggerContainer>
+            )) : <p className="text-sm text-on-surface-variant">{tr('لا يوجد سجل حضور بعد.', 'No attendance yet.')}</p>}
+          </CardContent>
+        </Card>
+      </div>
     </PageTransition>
   );
 }

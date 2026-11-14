@@ -4,7 +4,6 @@ import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useTranslations, useLocale } from 'next-intl';
 import { Card, CardContent, CardTitle, Button, Modal, SearchBar } from '@/components/ui';
 import { useNotificationStore } from '@/stores/notifications.store';
-import { useAppStore } from '@/stores/app.store';
 
 interface SubmissionFile {
   name: string;
@@ -36,7 +35,6 @@ export default function InstructorTasks() {
   const tTasks = useTranslations('tasks');
   const tCommon = useTranslations('common');
   const addToast = useNotificationStore(s => s.addToast);
-  const { addTask } = useAppStore();
 
   const locale = useLocale();
   const isAr = locale === 'ar';
@@ -98,10 +96,10 @@ export default function InstructorTasks() {
 
   const handleReview = useCallback(async (id: string, approved: boolean) => {
     try {
-      const res = await fetch(`/api/tasks/submissions/${id}`, {
-        method: 'PUT',
+      const res = await fetch(`/api/tasks/submissions/${id}/review`, {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved, feedback })
+        body: JSON.stringify({ status: approved ? 'approved' : 'rejected', feedback })
       });
       if (res.ok) {
         setSubmissions((prev) => prev?.filter((sub) => sub.id !== id));
@@ -136,10 +134,13 @@ export default function InstructorTasks() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          taskTitleEn: newTaskTitleEn,
-          taskTitleAr: newTaskTitleAr,
-          points: parseInt(newTaskPoints) || 30,
           classId: newTaskClassId,
+          title: newTaskTitleAr.trim() || newTaskTitleEn.trim(),
+          description: newTaskTitleEn.trim() || newTaskTitleAr.trim(),
+          taskType: 'general',
+          xpReward: parseInt(newTaskPoints) || 30,
+          pointsReward: Math.max(1, Math.round((parseInt(newTaskPoints) || 30) / 6)),
+          status: 'published',
         })
       });
       

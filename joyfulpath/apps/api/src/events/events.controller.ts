@@ -1,59 +1,57 @@
 import {
-  Controller,
-  Get,
-  Post,
-  Patch,
-  Delete,
-  Param,
   Body,
-  Request,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
   UseGuards,
 } from '@nestjs/common';
 import { EventsService } from './events.service';
-import { CreateEventDto } from './dto/create-event.dto';
+import { CreateEventDto, UpdateEventDto } from './dto/create-event.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { CurrentUser } from '../common/auth-user';
+import type { AuthUser } from '../common/auth-user';
 
+/** Events are managed by admin / priest and visible to everyone. */
 @Controller('events')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class EventsController {
   constructor(private readonly eventsService: EventsService) {}
 
-  @Roles('admin', 'instructor', 'priest')
+  @Roles('admin', 'priest')
   @Post()
-  create(@Request() req: any, @Body() createEventDto: CreateEventDto) {
-    return this.eventsService.create(
-      createEventDto,
-      req.user.id,
-      req.user.role,
-    );
+  create(@Body() dto: CreateEventDto) {
+    return this.eventsService.create(dto);
   }
 
   @Get()
-  findAll(@Request() req: any) {
-    return this.eventsService.findAll(req.user.role);
+  findAll(@CurrentUser() user: AuthUser) {
+    return this.eventsService.findAll(user);
   }
 
-  @Roles('admin', 'instructor', 'priest')
+  @Roles('admin', 'priest')
   @Patch(':id')
-  update(
-    @Request() req: any,
-    @Param('id') id: string,
-    @Body() updateEventDto: any,
-  ) {
-    return this.eventsService.update(id, updateEventDto, req.user.role);
+  update(@Param('id') id: string, @Body() dto: UpdateEventDto) {
+    return this.eventsService.update(id, dto);
   }
 
-  @Roles('admin', 'instructor', 'priest')
+  @Roles('admin', 'priest')
   @Delete(':id')
-  remove(@Request() req: any, @Param('id') id: string) {
-    return this.eventsService.remove(id, req.user.role);
+  remove(@Param('id') id: string) {
+    return this.eventsService.remove(id);
   }
 
-  @Roles('admin', 'instructor', 'priest')
   @Post(':id/rsvp')
-  rsvp(@Request() req: any, @Param('id') id: string) {
-    return this.eventsService.rsvp(id, req.user.id);
+  rsvp(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.eventsService.rsvp(id, user.userId);
+  }
+
+  @Delete(':id/rsvp')
+  cancelRsvp(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.eventsService.cancelRsvp(id, user.userId);
   }
 }

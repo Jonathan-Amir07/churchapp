@@ -1,66 +1,78 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AccessService } from '../common/access.service';
+import { AuthUser, isSupervisor } from '../common/auth-user';
 
 @Injectable()
 export class InstructorsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: AccessService,
+  ) {}
 
-  async getDashboardStats(instructorId: string) {
-    // Get all classes created by this instructor
-    const classes = await this.prisma.class.findMany({
-      where: { createdBy: instructorId },
+  /**
+   * Dashboard numbers for the classes the caller is responsible for: every
+   * class for admin / priest, assigned classes for an instructor.
+   */
+  async getDashboardStats(user: AuthUser) {
+    const classWhere = isSupervisor(user.role)
+      ? { deletedAt: null }
+      : this.access.instructorClassWhere(user.userId);
+
+    const classRows = await this.prisma.class.findMany({
+      where: classWhere,
+      orderBy: { name: 'asc' },
       include: {
-        _count: {
-          select: { members: true },
+        members: {
+          where: { role: 'student', isActive: true, user: { deletedAt: null } },
+          select: { userId: true },
         },
       },
     });
+    const classIds = classRows.map((c) => c.id);
+    const studentIds = [
+      ...new Set(classRows.flatMap((c) => c.members.map((m) => m.userId))),
+    ];
 
-    const classIds = classes.map((c) => c.id);
-
-    // Total assigned students
-    const totalStudentsResult = await this.prisma.classMember.aggregate({
-      where: { classId: { in: classIds }, role: 'student' },
-      _count: { userId: true },
-    });
-    const totalStudents = totalStudentsResult._count.userId;
-
-    // Pending Grading (task submissions with status 'pending' in tasks created by this instructor)
-    const pendingGradingResult = await this.prisma.taskSubmission.aggregate({
-      where: {
-        status: 'pending',
-        task: { createdBy: instructorId },
-      },
-      _count: { id: true },
-    });
-    const pendingGrading = pendingGradingResult._count.id;
-
-    // Recent Activity (Activity logs of students in their classes)
-    const recentActivity = await this.prisma.activityLog.findMany({
-      where: {
-        user: {
-          classMembers: { some: { classId: { in: classIds } } },
-        },
-      },
-      include: {
-        user: {
+    const [pendingGrading, pendingRedemptions, recentSubmissions] =
+      await Promise.all([
+        this.prisma.taskSubmission.count({
+          where: { status: 'pending', task: { classId: { in: classIds } } },
+        }),
+        this.prisma.rewardRedemption.count({
+          where: { status: 'pending', userId: { in: studentIds } },
+        }),
+        this.prisma.taskSubmission.findMany({
+          where: { task: { classId: { in: classIds } } },
+          orderBy: { submittedAt: 'desc' },
+          take: 5,
           select: {
             id: true,
-            firstName: true,
-            lastName: true,
-            displayName: true,
+            status: true,
+            submittedAt: true,
+            task: { select: { title: true } },
+            student: { select: { id: true, displayName: true } },
           },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 5,
-    });
+        }),
+      ]);
 
     return {
-      classes,
-      totalStudents,
+      classes: classRows.map(({ members, ...c }) => ({
+        ...c,
+        studentCount: members.length,
+        _count: { members: members.length },
+      })),
+      totalStudents: studentIds.length,
       pendingGrading,
-      recentActivity,
+      pendingRedemptions,
+      recentActivity: recentSubmissions.map((s) => ({
+        id: s.id,
+        type: 'task_submission',
+        status: s.status,
+        createdAt: s.submittedAt,
+        title: s.task.title,
+        user: s.student,
+      })),
     };
   }
 }

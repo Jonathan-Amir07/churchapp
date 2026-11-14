@@ -21,7 +21,7 @@ export function MobileNav() {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
   const rawRole = profile?.role as string | undefined;
-  const role = rawRole as 'student' | 'admin' | 'parent' | 'instructor' | undefined;
+  const role = rawRole as 'student' | 'admin' | 'parent' | 'instructor' | 'priest' | undefined;
   
   // Close "more" menu when route changes
   useEffect(() => {
@@ -52,8 +52,9 @@ export function MobileNav() {
       !['dashboard', 'users', 'classes', 'analytics'].includes(item.key)
     );
   } else {
-    // Parent has exactly 5 items, fit all directly
-    bottomBarItems = [...allItems];
+    // Other roles: first four items in the bar, the rest in the sheet
+    bottomBarItems = allItems.slice(0, 4);
+    sheetItems = allItems.slice(4);
   }
 
   const hasMore = sheetItems.length > 0;
@@ -207,17 +208,6 @@ export function MobileNav() {
         </div>
       )}
 
-      {/* Floating Action Button for QR (Only for Servant and Child) */}
-      {(role === 'student' || role === 'admin') && (
-        <Link href={role === 'student' ? '/student/qr' : '/admin/qr'} className="fixed bottom-24 end-4 z-40 md:hidden">
-          <button className="w-14 h-14 bg-primary text-on-primary rounded-full shadow-elevated flex items-center justify-center hover:bg-primary-container hover:scale-105 active:scale-95 transition-all border-2 border-secondary relative overflow-hidden">
-            <div className="absolute inset-0 bg-coptic-pattern opacity-20 pointer-events-none" />
-            <span className="material-symbols-outlined text-[28px] relative z-10 text-secondary">
-              {role === 'student' ? 'qr_code_2' : 'qr_code_scanner'}
-            </span>
-          </button>
-        </Link>
-      )}
     </>
   );
 }

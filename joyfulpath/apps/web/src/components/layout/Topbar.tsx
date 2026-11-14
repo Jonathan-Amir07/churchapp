@@ -3,12 +3,11 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslations, useLocale } from 'next-intl';
 import { useRouter } from 'next/navigation';
-import { Button, Avatar, ThemeToggle } from '@/components/ui';
+import { Button, Avatar } from '@/components/ui';
 import { formatXP } from '@/lib/utils';
-import { useAppStore } from '@/stores/app.store';
 import { useNotificationStore } from '@/stores/notifications.store';
 import { useUser } from '@/hooks/useUser';
-import { createClient } from '@/lib/supabase/client';
+import { apiClient } from '@/lib/apiClient';
 import { NotificationBell } from '@/components/ui/NotificationBell';
 
 function timeAgo(dateStr: string, isAr: boolean): string {
@@ -25,13 +24,11 @@ function timeAgo(dateStr: string, isAr: boolean): string {
 
 export function Topbar() {
   const { profile } = useUser();
-  const supabase = createClient();
   const router = useRouter();
   const tCommon = useTranslations('common');
   const tAuth = useTranslations('auth');
   const tGamification = useTranslations('gamification');
   const currentLocale = useLocale();
-  const { xp, points } = useAppStore();
 
   const handleLocaleSwitch = () => {
     const nextLocale = currentLocale === 'en' ? 'ar' : 'en';
@@ -40,27 +37,28 @@ export function Topbar() {
   };
 
   const handleLogout = async () => {
-    // We use stateless JWTs, so we just clear the client-side session
-    
-    // Clear storage and cookies
-    localStorage.clear();
-    sessionStorage.clear();
-    document.cookie = 'ACCESS_TOKEN=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT';
-    
-    window.location.replace('/login');
+    // The API clears the HttpOnly session cookie.
+    try {
+      await apiClient.post('/auth/logout');
+    } finally {
+      window.location.replace('/login');
+    }
   };
 
   const user = profile;
   const isStudent = user?.role === 'student';
   
-  const dynamicXP = isStudent ? xp : (user?.total_xp || 0);
-  const dynamicPoints = isStudent ? points : (user?.total_points || 0);
+  // Always the balance stored on the server.
+  const dynamicXP = user?.total_xp || 0;
+  const dynamicPoints = user?.total_points || 0;
 
   // Role translation mapping
   const roleTranslations: Record<string, string> = {
     'student': 'مخدوم',
-    'admin': 'مسؤول الخدمة',
-    'parent': 'ولي أمر'
+    'admin': 'أمين الخدمة',
+    'parent': 'ولي أمر',
+    'instructor': 'خادم',
+    'priest': 'كاهن',
   };
   
   const displayRole = user?.role ? (currentLocale === 'ar' ? roleTranslations[user.role] : user.role) : '';
@@ -114,8 +112,6 @@ export function Topbar() {
       <div className="flex items-center gap-3">
         <NotificationBell />
 
-        {/* Theme Toggle */}
-        <ThemeToggle />
 
         {/* Language Toggler */}
         <Button

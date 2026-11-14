@@ -94,7 +94,7 @@ export default function InstructorClassStudents() {
       header: 'الاسم',
       cell: (item: Student) => (
         <div className="flex flex-col">
-          <Link href={`/instructor/students/${classId}/${item.id}`} className="font-bold text-primary hover:underline">
+          <Link href={`/students/${item.id}`} className="font-bold text-primary hover:underline">
             {item.name}
           </Link>
           <span className="text-xs text-on-surface-variant">@{item.username}</span>

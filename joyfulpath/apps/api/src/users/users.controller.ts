@@ -1,26 +1,28 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Patch,
-  Param,
+  Controller,
   Delete,
-  UseGuards,
-  UseInterceptors,
-  UploadedFile,
-  Res,
-  Req,
+  Get,
+  Param,
+  Patch,
+  Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
-import { Prisma } from '@joyfulpath/database';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { OwnershipGuard } from '../auth/guards/ownership.guard';
 import { Roles } from '../auth/roles.decorator';
-import { FileInterceptor } from '@nestjs/platform-express';
-import type { Response } from 'express';
+import { CurrentUser } from '../common/auth-user';
+import type { AuthUser } from '../common/auth-user';
+import {
+  AdminResetPasswordDto,
+  CreateUserDto,
+  ListUsersQueryDto,
+  ToggleStatusDto,
+  UpdateProfileDto,
+  UpdateUserDto,
+} from './dto/create-user.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('users')
@@ -29,78 +31,76 @@ export class UsersController {
 
   @Roles('admin', 'priest')
   @Post()
-  create(@Body() createUserDto: Prisma.UserCreateInput) {
-    return this.usersService.create(createUserDto);
+  create(@Body() dto: CreateUserDto, @CurrentUser() user: AuthUser) {
+    return this.usersService.create(dto, user);
   }
 
   @Get()
-  findAll(@Req() req: any, @Query() query: any) {
-    return this.usersService.findAll(req.user, query);
+  findAll(@CurrentUser() user: AuthUser, @Query() query: ListUsersQueryDto) {
+    return this.usersService.findAll(user, query);
   }
 
   @Get('me')
-  findMe(@Req() req: any) {
-    return this.usersService.findMe(req.user.userId);
+  findMe(@CurrentUser() user: AuthUser) {
+    return this.usersService.findMe(user.userId);
+  }
+
+  @Patch('me')
+  updateMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
+    return this.usersService.updateOwnProfile(user.userId, dto);
   }
 
   @Patch('complete-profile')
-  completeProfile(@Req() req: any, @Body() data: any) {
-    return this.usersService.completeProfile(req.user.userId, data);
+  completeProfile(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateProfileDto,
+  ) {
+    return this.usersService.updateOwnProfile(user.userId, dto, true);
   }
 
   @Get(':id/siblings')
-  getSiblings(@Param('id') id: string, @Req() req: any) {
-    return this.usersService.getSiblings(id, req.user);
-  }
-
-  @Roles('admin', 'priest')
-  @Get('template')
-  downloadTemplate(@Res() res: Response) {
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader(
-      'Content-Disposition',
-      'attachment; filename=users_import_template.csv',
-    );
-    const header =
-      'firstName,lastName,displayName,username,email,password,role,churchId,branchId,parentName,parentPhone,address\n';
-    res.status(200).send(header);
+  getSiblings(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.usersService.getSiblings(id, user);
   }
 
   @Roles('admin', 'priest')
   @Post(':id/reset-password')
-  resetPassword(@Param('id') id: string, @Body('password') newPass: string) {
-    return this.usersService.resetPassword(id, newPass);
+  resetPassword(
+    @Param('id') id: string,
+    @Body() dto: AdminResetPasswordDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.usersService.adminResetPassword(id, user, dto.password);
   }
 
   @Roles('admin', 'priest')
   @Patch(':id/toggle-status')
   toggleStatus(
     @Param('id') id: string,
-    @Body('isActive') isActive: boolean,
-    @Req() req: any,
+    @Body() dto: ToggleStatusDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.usersService.update(id, { isActive }, req.user);
+    return this.usersService.adminUpdate(id, { isActive: dto.isActive }, user);
   }
 
-  @UseGuards(OwnershipGuard)
   @Get(':id')
-  findOne(@Param('id') id: string, @Req() req: any) {
-    return this.usersService.findOne(id, req.user);
+  findOne(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.usersService.findOne(id, user);
   }
 
-  @Roles('admin', 'priest', 'instructor', 'student', 'parent')
+  @Roles('admin', 'priest')
   @Patch(':id')
   update(
     @Param('id') id: string,
-    @Body() updateUserDto: Prisma.UserUpdateInput,
-    @Req() req: any,
+    @Body() dto: UpdateUserDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.usersService.update(id, updateUserDto, req.user);
+    return this.usersService.adminUpdate(id, dto, user);
   }
 
   @Roles('admin', 'priest')
   @Delete(':id')
-  remove(@Param('id') id: string, @Req() req: any) {
-    return this.usersService.remove(id, req.user); // Using soft delete or changing status to 'archived' in service
+  remove(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.usersService.remove(id, user);
   }
 }

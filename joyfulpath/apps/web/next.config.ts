@@ -3,6 +3,10 @@ import createNextIntlPlugin from 'next-intl/plugin';
 
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
+// Where the NestJS API lives. Browser requests to /api/* are proxied to it, so
+// the session cookie stays first-party.
+const API_URL = process.env.API_URL || 'http://localhost:3001';
+
 const nextConfig: NextConfig = {
   allowedDevOrigins: ['192.168.1.27', 'localhost', '127.0.0.1'],
   serverExternalPackages: ['@prisma/client', '@joyfulpath/database'],
@@ -52,7 +56,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: '/api/:path*',
-        destination: 'http://localhost:3001/api/:path*',
+        destination: `${API_URL}/api/:path*`,
       },
     ];
   },

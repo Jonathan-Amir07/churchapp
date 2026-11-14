@@ -1,19 +1,29 @@
-import { IsString, IsNotEmpty, IsInt, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 export class ReviewTaskDto {
-  @IsString()
-  @IsNotEmpty()
-  status: string; // e.g., 'approved', 'rejected', 'graded'
+  @IsIn(['approved', 'rejected'])
+  status: 'approved' | 'rejected';
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  feedback: string;
+  @MaxLength(2000)
+  feedback?: string;
 
+  /** Optional. Defaults to the task's reward and can never exceed it. */
+  @IsOptional()
   @IsInt()
   @Min(0)
-  xpAwarded: number;
+  xpAwarded?: number;
 
+  @IsOptional()
   @IsInt()
   @Min(0)
-  pointsAwarded: number;
+  pointsAwarded?: number;
 }

@@ -1,136 +1,200 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
-  ForbiddenException,
 } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@joyfulpath/database';
+import { PrismaService } from '../prisma/prisma.service';
+import { AccessService } from '../common/access.service';
+import { AuthUser } from '../common/auth-user';
+import {
+  CreateClassDto,
+  ListClassesQueryDto,
+  UpdateClassDto,
+} from './dto/class.dto';
+
+const MEMBER_USER_SELECT = {
+  id: true,
+  firstName: true,
+  lastName: true,
+  displayName: true,
+  username: true,
+  phone: true,
+} satisfies Prisma.UserSelect;
+
+/** Academic year label such as "2026-2027" (the year starts in September). */
+function currentAcademicYear(now = new Date()): string {
+  const start = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
+  return `${start}-${start + 1}`;
+}
 
 @Injectable()
 export class ClassesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: AccessService,
+  ) {}
 
-  async create(data: Prisma.ClassUncheckedCreateInput) {
-    return this.prisma.class.create({ data });
+  async create(dto: CreateClassDto, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      const cls = await tx.class.create({
+        data: {
+          name: dto.name,
+          description: dto.description,
+          gradeLevel: dto.gradeLevel,
+          academicYear: dto.academicYear || currentAcademicYear(),
+          maxStudents: dto.maxStudents,
+          createdBy: user.userId,
+        },
+      });
+      // An instructor who creates a class is assigned to it.
+      if (user.role === 'instructor') {
+        await tx.classMember.create({
+          data: { classId: cls.id, userId: user.userId, role: 'instructor' },
+        });
+      }
+      return cls;
+    });
   }
 
-  async findAll(query: any, user: any) {
-    const where: Prisma.ClassWhereInput = {};
-    if (query.search) {
-      where.name = { contains: query.search };
-    }
+  private shape<
+    T extends {
+      members: { role: string; isActive: boolean; user: unknown }[];
+    },
+  >(cls: T) {
+    const active = cls.members.filter((m) => m.isActive);
+    return {
+      ...cls,
+      members: active,
+      instructors: active
+        .filter((m) => m.role === 'instructor')
+        .map((m) => m.user),
+      studentCount: active.filter((m) => m.role === 'student').length,
+      // Kept for existing screens that read _count.members.
+      _count: { members: active.filter((m) => m.role === 'student').length },
+    };
+  }
 
-    // Admins see all classes. Instructors only see classes they created or are assigned to.
-    if (user.role === 'instructor') {
-      where.OR = [
-        { createdBy: user.userId },
-        { members: { some: { userId: user.userId, role: 'instructor' } } },
-      ];
-    } else if (user.role === 'student' || user.role === 'parent') {
-      where.members = { some: { userId: user.userId } };
-    }
-
-    return this.prisma.class.findMany({
-      where,
+  async findAll(query: ListClassesQueryDto, user: AuthUser) {
+    const ids = await this.access.readableClassIds(user);
+    const classes = await this.prisma.class.findMany({
+      where: {
+        deletedAt: null,
+        ...(ids === 'all' ? {} : { id: { in: ids } }),
+        ...(query.search
+          ? { name: { contains: query.search, mode: 'insensitive' } }
+          : {}),
+      },
       include: {
         members: {
-          include: {
-            user: { select: { id: true, firstName: true, lastName: true } },
-          },
+          where: { user: { deletedAt: null } },
+          include: { user: { select: MEMBER_USER_SELECT } },
         },
-        _count: { select: { members: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
+    return classes.map((c) => this.shape(c));
   }
 
-  async findOne(id: string, user: any) {
-    const cls = await this.prisma.class.findUnique({
-      where: { id },
+  async findOne(id: string, user: AuthUser) {
+    const cls = await this.prisma.class.findFirst({
+      where: { id, deletedAt: null },
       include: {
         members: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                email: true,
-                username: true,
-              },
-            },
-          },
+          where: { user: { deletedAt: null } },
+          include: { user: { select: MEMBER_USER_SELECT } },
         },
       },
     });
     if (!cls) throw new NotFoundException('Class not found');
-
-    if (user.role === 'student' || user.role === 'parent') {
-      const isMember = cls.members.some((m) => m.userId === user.userId);
-      if (!isMember) {
-        throw new ForbiddenException('You do not have access to this class');
-      }
-    } else if (user.role === 'instructor') {
-      const isInstructor =
-        cls.createdBy === user.userId ||
-        cls.members.some(
-          (m) => m.userId === user.userId && m.role === 'instructor',
-        );
-      if (!isInstructor) {
-        throw new ForbiddenException('Not authorized to view this class');
-      }
-    }
-
-    return cls;
+    await this.access.assertCanReadClass(user, id);
+    return this.shape(cls);
   }
 
-  private async verifyInstructorClassOwnership(
+  async update(id: string, dto: UpdateClassDto, user: AuthUser) {
+    await this.access.assertCanManageClass(user, id);
+    return this.prisma.class.update({ where: { id }, data: dto });
+  }
+
+  /**
+   * Soft delete: lessons, attendance, tasks, quizzes and progress of the class
+   * are all kept. Only admin / priest may archive a class (controller-level).
+   */
+  async remove(id: string, user: AuthUser) {
+    await this.access.assertCanManageClass(user, id);
+    await this.prisma.class.update({
+      where: { id },
+      data: { deletedAt: new Date(), isActive: false },
+    });
+    return { id, deleted: true };
+  }
+
+  private async setMember(
     classId: string,
     userId: string,
+    role: 'student' | 'instructor',
   ) {
-    const cls = await this.prisma.class.findUnique({
-      where: { id: classId },
-      include: { members: true },
+    const target = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: { role: true },
     });
-    if (!cls) throw new NotFoundException('Class not found');
-    const isInstructor =
-      cls.createdBy === userId ||
-      cls.members.some((m) => m.userId === userId && m.role === 'instructor');
-    if (!isInstructor) {
-      throw new ForbiddenException('Not authorized to manage this class');
+    if (!target) throw new NotFoundException('User not found');
+    if (target.role !== role) {
+      throw new BadRequestException(`This account is not a ${role}`);
     }
-    return cls;
-  }
 
-  async update(id: string, data: Prisma.ClassUncheckedUpdateInput, user: any) {
-    if (user.role === 'instructor') {
-      await this.verifyInstructorClassOwnership(id, user.userId);
+    if (role === 'student') {
+      const cls = await this.prisma.class.findUniqueOrThrow({
+        where: { id: classId },
+        select: { maxStudents: true },
+      });
+      const count = await this.prisma.classMember.count({
+        where: { classId, role: 'student', isActive: true, userId: { not: userId } },
+      });
+      if (count >= cls.maxStudents) {
+        throw new BadRequestException('This class is full');
+      }
     }
-    return this.prisma.class.update({ where: { id }, data });
-  }
 
-  async remove(id: string, user: any) {
-    if (user.role === 'instructor') {
-      await this.verifyInstructorClassOwnership(id, user.userId);
-    }
-    return this.prisma.class.delete({ where: { id } });
-  }
-
-  async addStudent(classId: string, studentId: string, user: any) {
-    if (user.role === 'instructor') {
-      await this.verifyInstructorClassOwnership(classId, user.userId);
-    }
-    return this.prisma.classMember.create({
-      data: { classId, userId: studentId, role: 'student' },
+    return this.prisma.classMember.upsert({
+      where: { classId_userId: { classId, userId } },
+      update: { isActive: true, role },
+      create: { classId, userId, role },
     });
   }
 
-  async removeStudent(classId: string, studentId: string, user: any) {
-    if (user.role === 'instructor') {
-      await this.verifyInstructorClassOwnership(classId, user.userId);
-    }
-    return this.prisma.classMember.delete({
-      where: { classId_userId: { classId, userId: studentId } },
+  /** Membership is deactivated, not deleted, so the history stays intact. */
+  private async unsetMember(classId: string, userId: string, role: string) {
+    const result = await this.prisma.classMember.updateMany({
+      where: { classId, userId, role },
+      data: { isActive: false },
     });
+    if (result.count === 0) throw new NotFoundException('Member not found');
+    return { classId, userId, removed: true };
+  }
+
+  async addStudent(classId: string, studentId: string, user: AuthUser) {
+    await this.access.assertCanManageClass(user, classId);
+    return this.setMember(classId, studentId, 'student');
+  }
+
+  async removeStudent(classId: string, studentId: string, user: AuthUser) {
+    await this.access.assertCanManageClass(user, classId);
+    return this.unsetMember(classId, studentId, 'student');
+  }
+
+  // Assigning instructors is a supervisor decision (controller: admin, priest).
+  async assignInstructor(classId: string, instructorId: string, user: AuthUser) {
+    await this.access.assertCanManageClass(user, classId);
+    return this.setMember(classId, instructorId, 'instructor');
+  }
+
+  async unassignInstructor(
+    classId: string,
+    instructorId: string,
+    user: AuthUser,
+  ) {
+    await this.access.assertCanManageClass(user, classId);
+    return this.unsetMember(classId, instructorId, 'instructor');
   }
 }

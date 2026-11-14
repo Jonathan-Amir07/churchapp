@@ -36,7 +36,7 @@ export class PrayerRequestsService {
     });
     if (!request) throw new NotFoundException('Prayer request not found');
 
-    if (role === 'student' && request.studentId !== userId) {
+    if ((role === 'student' || role === 'parent') && request.studentId !== userId) {
       throw new ForbiddenException(
         'You can only update your own prayer requests',
       );

@@ -3,7 +3,8 @@
 import { useState, useEffect } from 'react';
 import { useTranslations } from 'next-intl';
 import { Card, CardContent, CardTitle, CardDescription, Button, ProgressBar } from '@/components/ui';
-import { useAppStore } from '@/stores/app.store';
+import { useStudyStore } from '@/stores/study.store';
+import { useGameReward } from '@/hooks/useGameReward';
 import { useNotificationStore } from '@/stores/notifications.store';
 
 // Saint characters for Memory Match Game
@@ -27,13 +28,13 @@ export default function StudentGames() {
  const tCommon = useTranslations('common');
  const addToast = useNotificationStore(s => s.addToast);
  
- const { 
- xp, addXP, 
- points, addPoints, 
- readingPlans, toggleChapterRead, 
- memorizedVerses, updateVerseProgress,
- incrementChallenge
- } = useAppStore();
+ const { readingPlans, toggleChapterRead, memorizedVerses, updateVerseProgress } = useStudyStore();
+ const rewardGame = useGameReward();
+ // The server decides (and caps) the reward; one reward per game per day.
+ const grant = async (gameType: string, message: string) => {
+   const r = await rewardGame(gameType, 250);
+   addToast(r && r.xpAwarded > 0 ? message + ' +' + r.xpAwarded + ' XP' : message, 'success');
+ };
 
  const [activeHubTab, setActiveHubTab] = useState<'games' | 'reading' | 'memorization'>('games');
  const [activeGame, setActiveGame] = useState<'none' | 'verse_builder' | 'memory_match' | 'guess_saint'>('none');
@@ -81,11 +82,7 @@ export default function StudentGames() {
  const parsedText = nextSelected.join(' ');
  if (parsedText.toLowerCase() === originalVerse.text.toLowerCase()) {
  setVerseCompleted(true);
- addXP(20);
- addPoints(5);
- // Daily challenge increment (counts as game completion)
- incrementChallenge('daily', 1);
- addToast('Verse Builder Complete! You earned +20 XP and +5 Points!', 'success');
+ void grant('verse_builder', 'Verse Builder complete!');
  } else {
  addToast('Oops, the order is incorrect. Let\'s try again!', 'error');
  initVerseBuilder();
@@ -135,10 +132,7 @@ export default function StudentGames() {
  useEffect(() => {
  if (matchedPairs.length === 6 && shuffledCards.length > 0) {
  setTimeout(() => {
- addXP(30);
- addPoints(8);
- incrementChallenge('daily', 1);
- addToast(`Congratulations! You solved the Memory Match in ${movesCount} moves! Earned +30 XP and +8 Points!`, 'success');
+ void grant('memory_match', `You solved the Memory Match in ${movesCount} moves!`);
  setActiveGame('none');
  }, 500);
  }
@@ -412,9 +406,8 @@ export default function StudentGames() {
  className="rounded-xl font-bold"
  onClick={() => {
  if (opt === saintClues[saintStep].name) {
- addXP(25);
- addPoints(5);
- setGuessFeedback(`Correct! It's ${opt}! (+25 XP)`);
+ void grant('guess_saint', 'Correct!');
+ setGuessFeedback(`Correct! It's ${opt}!`);
  } else {
  addToast('Not quite! Try another guess.', 'error');
  }
@@ -542,9 +535,7 @@ export default function StudentGames() {
  const nextProg = Number(e.target.value);
  updateVerseProgress(verse.id, nextProg);
  if (nextProg === 100 && !verse.isMastered) {
- addXP(25);
- addPoints(5);
- addToast(`Awesome! You mastered "${verse.reference}"! Earned +25 XP and +5 Points!`, 'success');
+ void grant('verse_mastery', `You mastered "${verse.reference}"!`);
  }
  }}
  className="flex-1 accent-primary h-2 bg-surface-container-high rounded-lg appearance-none cursor-pointer"

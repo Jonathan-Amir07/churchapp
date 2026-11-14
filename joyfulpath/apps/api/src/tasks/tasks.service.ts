@@ -4,6 +4,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isSupervisor } from '../common/auth-user';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { SubmitTaskDto } from './dto/submit-task.dto';
@@ -34,7 +35,7 @@ export class TasksService {
   }
 
   async create(createTaskDto: CreateTaskDto, userId: string, role: string) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException(
         'Only instructors or admins can create tasks',
       );
@@ -55,7 +56,7 @@ export class TasksService {
   }
 
   async findAllForUser(userId: string, role: string) {
-    if (role === 'admin') {
+    if (isSupervisor(role)) {
       return this.prisma.task.findMany({
         where: { deletedAt: null },
         orderBy: { dueDate: 'asc' },
@@ -116,7 +117,7 @@ export class TasksService {
   }
 
   async findAllSubmissions(userId: string, role: string) {
-    if (role === 'admin') {
+    if (isSupervisor(role)) {
       const submissions = await this.prisma.taskSubmission.findMany({
         orderBy: { submittedAt: 'desc' },
         include: {
@@ -299,7 +300,9 @@ export class TasksService {
     userId: string,
   ) {
     const task = await this.prisma.task.findUnique({ where: { id: taskId } });
-    if (!task) throw new NotFoundException('Task not found');
+    if (!task || task.deletedAt || task.status !== 'published') {
+      throw new NotFoundException('Task not found');
+    }
 
     const membership = await this.prisma.classMember.findUnique({
       where: { classId_userId: { classId: task.classId, userId } },
@@ -313,6 +316,9 @@ export class TasksService {
     });
 
     if (existing) {
+      if (existing.status === 'approved') {
+        throw new ForbiddenException('This task has already been approved');
+      }
       return this.prisma.taskSubmission.update({
         where: { id: existing.id },
         data: {
@@ -343,7 +349,7 @@ export class TasksService {
     userId: string,
     role: string,
   ) {
-    if (role !== 'instructor' && role !== 'admin') {
+    if (role !== 'instructor' && !isSupervisor(role)) {
       throw new ForbiddenException('Only instructors can review tasks');
     }
 
@@ -358,25 +364,40 @@ export class TasksService {
       await this.verifyInstructorClassAccess(submission.task.classId, userId);
     }
 
+    // Rewards come from the task definition unless the reviewer lowers them;
+    // a reviewer can never award more than the task is worth.
+    const approved = reviewDto.status === 'approved';
+    const xpAwarded = approved
+      ? Math.min(reviewDto.xpAwarded ?? submission.task.xpReward, submission.task.xpReward)
+      : 0;
+    const pointsAwarded = approved
+      ? Math.min(
+          reviewDto.pointsAwarded ?? submission.task.pointsReward,
+          submission.task.pointsReward,
+        )
+      : 0;
+
     const updatedSubmission = await this.prisma.taskSubmission.update({
       where: { id: submissionId },
       data: {
         status: reviewDto.status,
         feedback: reviewDto.feedback,
-        xpAwarded: reviewDto.xpAwarded,
-        pointsAwarded: reviewDto.pointsAwarded,
+        xpAwarded,
+        pointsAwarded,
         reviewedBy: userId,
         reviewedAt: new Date(),
       },
     });
 
-    if (reviewDto.status === 'accepted') {
+    if (approved) {
+      // Keyed on the task, so re-submitting and being approved again never
+      // pays the same task twice.
       await this.gamificationService.awardActivity(
         submission.studentId,
         'task',
-        submission.id,
-        reviewDto.xpAwarded || 0,
-        reviewDto.pointsAwarded || 0,
+        submission.taskId,
+        xpAwarded,
+        pointsAwarded,
       );
       await this.gamificationService.processXpGain(submission.studentId);
     }
@@ -390,7 +411,7 @@ export class TasksService {
     if (student) {
       const payload = JSON.stringify({
         title: 'تقييم مهمة',
-        message: `تم تقييم مهمة ${submission.task.title} الخاصة بك. الحالة: ${reviewDto.status === 'accepted' ? 'مقبول' : 'مرفوض'}. ${reviewDto.pointsAwarded ? `حصلت على ${reviewDto.pointsAwarded} نقطة!` : ''}`,
+        message: `تم تقييم مهمة ${submission.task.title} الخاصة بك. الحالة: ${approved ? 'مقبول' : 'مرفوض'}. ${pointsAwarded ? `حصلت على ${pointsAwarded} نقطة!` : ''}`,
         taskId: submission.taskId,
       });
 

@@ -4,11 +4,16 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { QrGenerateDto, QrScanDto } from './dto/qr.dto';
 import { ManualAttendanceDto } from './dto/manual-attendance.dto';
 
 import { GamificationService } from '../gamification/gamification.service';
+import { AccessService } from '../common/access.service';
+import { AuthUser, UserRole } from '../common/auth-user';
+
+const ATTENDANCE_STATUSES = ['present', 'absent', 'late', 'excused'];
 
 // In a real application, you'd use a Redis cache or signed JWTs for QR tokens.
 // For this prototype, we'll store active QR tokens in memory.
@@ -22,6 +27,7 @@ export class AttendanceService {
   constructor(
     private prisma: PrismaService,
     private gamificationService: GamificationService,
+    private access: AccessService,
   ) {}
 
   async generateQr(dto: QrGenerateDto, userId: string, role: string) {
@@ -35,7 +41,7 @@ export class AttendanceService {
       await this.verifyInstructorClassAccess(dto.classId, userId, role);
     }
 
-    const token = Math.random().toString(36).substring(2, 10).toUpperCase();
+    const token = randomBytes(5).toString('hex').toUpperCase();
     const expiresAt = Date.now() + 15 * 60 * 1000; // 15 minutes valid
     activeQrTokens.set(token, { classId: dto.classId, expiresAt });
 
@@ -66,7 +72,7 @@ export class AttendanceService {
   }
 
   async scanQr(dto: QrScanDto, userId: string) {
-    const session = activeQrTokens.get(dto.token);
+    const session = activeQrTokens.get(dto.token.trim().toUpperCase());
     if (!session) {
       throw new BadRequestException('Invalid or expired QR code');
     }
@@ -114,7 +120,7 @@ export class AttendanceService {
       data: {
         classId: session.classId,
         userId: userId,
-        date: new Date(),
+        date: startOfDay,
         status: 'present',
         xpAwarded: 20,
         recordedBy: userId,
@@ -124,7 +130,7 @@ export class AttendanceService {
     await this.gamificationService.awardActivity(
       userId,
       'attendance',
-      record.id,
+      `${record.classId}_${record.date.toISOString().slice(0, 10)}`,
       20,
       0,
     );
@@ -154,8 +160,29 @@ export class AttendanceService {
       today.getDate() + 1,
     );
 
+    for (const r of dto.records) {
+      if (!ATTENDANCE_STATUSES.includes(r.status)) {
+        throw new BadRequestException(`Unknown attendance status: ${r.status}`);
+      }
+    }
+    const members = await this.prisma.classMember.findMany({
+      where: {
+        classId: dto.classId,
+        role: 'student',
+        isActive: true,
+        userId: { in: dto.records.map((r) => r.studentId) },
+      },
+      select: { userId: true },
+    });
+    const memberIds = new Set(members.map((m) => m.userId));
+    if (dto.records.some((r) => !memberIds.has(r.studentId))) {
+      throw new BadRequestException(
+        'Every student must be a member of this class',
+      );
+    }
+
     const records = await this.prisma.$transaction(async (tx) => {
-      const results = [];
+      const results: any[] = [];
       for (const r of dto.records) {
         // Prevent duplicate attendance for the same day
         const existing = await tx.attendance.findFirst({
@@ -167,7 +194,13 @@ export class AttendanceService {
         });
 
         if (existing) {
-          // If already marked, skip or optionally update. Here we just skip to prevent dupes.
+          // Correcting a status never changes XP that was already granted.
+          if (existing.status !== r.status) {
+            await tx.attendance.update({
+              where: { id: existing.id },
+              data: { status: r.status, recordedBy: userId },
+            });
+          }
           continue;
         }
 
@@ -177,7 +210,7 @@ export class AttendanceService {
           data: {
             classId: dto.classId,
             userId: r.studentId,
-            date: new Date(),
+            date: startOfDay,
             status: r.status,
             xpAwarded: points,
             recordedBy: userId,
@@ -235,7 +268,7 @@ export class AttendanceService {
         await this.gamificationService.awardActivity(
           record.userId,
           'attendance',
-          record.id,
+          `${record.classId}_${record.date.toISOString().slice(0, 10)}`,
           record.xpAwarded,
           0,
         );
@@ -252,20 +285,8 @@ export class AttendanceService {
     userId: string,
     role: string,
   ) {
-    if (role === 'student' && studentId !== userId) {
-      throw new ForbiddenException('You can only view your own attendance');
-    }
-    if (role === 'parent') {
-      const parentChild = await this.prisma.family.findFirst({
-        where: {
-          OR: [{ fatherId: userId }, { motherId: userId }],
-          children: { some: { id: studentId } },
-        },
-      });
-      if (!parentChild) {
-        throw new ForbiddenException('You can only view your own children');
-      }
-    }
+    const viewer: AuthUser = { userId, username: '', role: role as UserRole };
+    await this.access.assertCanAccessStudent(viewer, studentId);
 
     const totalSessions = await this.prisma.attendance.groupBy({
       by: ['date'],
@@ -283,6 +304,29 @@ export class AttendanceService {
       attended: attendedSessions,
       total,
       percentage: Math.round(percentage),
+    };
+  }
+
+  /** The caller's own attendance history (student check-in screen). */
+  async getMine(userId: string) {
+    const records = await this.prisma.attendance.findMany({
+      where: { userId },
+      orderBy: { date: 'desc' },
+      take: 30,
+      select: {
+        id: true,
+        date: true,
+        status: true,
+        xpAwarded: true,
+        class: { select: { id: true, name: true } },
+      },
+    });
+    const present = records.filter((r) => r.status === 'present').length;
+    return {
+      records,
+      present,
+      total: records.length,
+      rate: records.length ? Math.round((present / records.length) * 100) : 0,
     };
   }
 

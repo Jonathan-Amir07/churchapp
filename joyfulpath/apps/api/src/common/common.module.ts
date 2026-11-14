@@ -1,4 +1,9 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
+import { AccessService } from './access.service';
 
-@Module({})
+@Global()
+@Module({
+  providers: [AccessService],
+  exports: [AccessService],
+})
 export class CommonModule {}

@@ -3,7 +3,6 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useTranslations } from 'next-intl';
 import { Card, CardContent, CardTitle, Button, Modal, Input, SearchBar } from '@/components/ui';
-import { useAppStore } from '@/stores/app.store';
 import { useNotificationStore } from '@/stores/notifications.store';
 
 export default function InstructorStorePage() {
