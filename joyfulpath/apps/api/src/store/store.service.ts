@@ -7,6 +7,9 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { isSupervisor } from '../common/auth-user';
 
+/** Rejected (refunded) requests do not count towards the limit. */
+const MAX_REDEMPTIONS_PER_MONTH = 2;
+
 @Injectable()
 export class StoreService {
   constructor(private prisma: PrismaService) {}
@@ -62,6 +65,22 @@ export class StoreService {
       });
       if (paid.count === 0) {
         throw new BadRequestException('Not enough Points');
+      }
+
+      // Checked after the balance update, which locks the student's row, so
+      // simultaneous requests are counted one at a time. A throw rolls back.
+      const now = new Date();
+      const thisMonth = await tx.rewardRedemption.count({
+        where: {
+          userId,
+          status: { not: 'rejected' },
+          requestedAt: { gte: new Date(now.getFullYear(), now.getMonth(), 1) },
+        },
+      });
+      if (thisMonth >= MAX_REDEMPTIONS_PER_MONTH) {
+        throw new BadRequestException(
+          `You can request ${MAX_REDEMPTIONS_PER_MONTH} rewards per month`,
+        );
       }
 
       // Log point spending

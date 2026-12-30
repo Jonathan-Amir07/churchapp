@@ -693,4 +693,88 @@ describe('API (e2e)', () => {
       ).not.toBeNull();
     });
   });
+
+  // ─── Announcements, prayer privacy and the store limit ─────────────────────
+
+  describe('announcements, prayers and the monthly store limit', () => {
+    it('posts announcements, limited to own classes', async () => {
+      const mine = await agents.instructor
+        .post('/api/announcements')
+        .send({ title: 'T', content: 'C', classId })
+        .expect(201);
+      expect(mine.body.authorId).toBe(ids.instructor);
+
+      const other = await agents.admin
+        .post('/api/classes')
+        .send({ name: 'announcement-other' })
+        .expect(201);
+      await agents.instructor
+        .post('/api/announcements')
+        .send({ title: 'T', content: 'C', classId: other.body.id })
+        .expect(403);
+    });
+
+    it('hides private prayers from instructors of other classes', async () => {
+      // A parent is in no class, so the instructor must not see this one.
+      const hidden = await agents.parent
+        .post('/api/prayer-requests')
+        .send({ type: 'prayer', body: 'private-parent', isPrivate: true })
+        .expect(201);
+      const ours = await agents.student
+        .post('/api/prayer-requests')
+        .send({ type: 'prayer', body: 'private-student', isPrivate: true })
+        .expect(201);
+
+      const list = async (who: string) =>
+        (await agents[who].get('/api/prayer-requests').expect(200)).body.map(
+          (r: any) => r.id,
+        );
+      expect(await list('instructor')).toContain(ours.body.id);
+      expect(await list('instructor')).not.toContain(hidden.body.id);
+      expect(await list('priest')).toContain(hidden.body.id);
+      expect(await list('student2')).not.toContain(ours.body.id);
+
+      await agents.instructor
+        .patch(`/api/prayer-requests/${hidden.body.id}`)
+        .send({ isAddressed: true })
+        .expect(404);
+
+      await agents.instructor
+        .patch(`/api/prayer-requests/${ours.body.id}`)
+        .send({ response: 'praying' })
+        .expect(200);
+      const seen = await agents.student.get('/api/prayer-requests').expect(200);
+      const row = seen.body.find((r: any) => r.id === ours.body.id);
+      expect(row.responses.map((r: any) => r.message)).toEqual(['praying']);
+      expect(row.student).toBeUndefined();
+    });
+
+    it('allows two reward requests a month, not counting rejected ones', async () => {
+      await prisma.rewardRedemption.deleteMany({
+        where: { userId: ids.student2 },
+      });
+      await prisma.user.update({
+        where: { id: ids.student2 },
+        data: { totalPoints: 1000 },
+      });
+      const reward = await prisma.reward.findFirstOrThrow({
+        where: { costPoints: 50 },
+      });
+      const redeem = () =>
+        agents.student2.post(`/api/store/redeem/${reward.id}`);
+
+      const first = await redeem().expect(201);
+      await redeem().expect(201);
+      await redeem().expect(400);
+      const refused = await prisma.user.findUniqueOrThrow({
+        where: { id: ids.student2 },
+      });
+      expect(refused.totalPoints).toBe(900);
+
+      await agents.admin
+        .patch(`/api/store/redemptions/${first.body.id}/reject`)
+        .expect(200);
+      await redeem().expect(201);
+    });
+  });
 });

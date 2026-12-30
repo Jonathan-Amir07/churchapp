@@ -4,7 +4,6 @@ import {
   Post,
   Body,
   Query,
-  Request,
   UseGuards,
 } from '@nestjs/common';
 import { AnnouncementsService } from './announcements.service';
@@ -12,6 +11,8 @@ import { CreateAnnouncementDto } from './dto/create-announcement.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { CurrentUser } from '../common/auth-user';
+import type { AuthUser } from '../common/auth-user';
 
 @Controller('announcements')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -20,8 +21,8 @@ export class AnnouncementsController {
 
   @Roles('admin', 'instructor', 'priest')
   @Post()
-  create(@Request() req: any, @Body() dto: CreateAnnouncementDto) {
-    return this.announcementsService.create(dto, req.user.id, req.user.role);
+  create(@CurrentUser() user: AuthUser, @Body() dto: CreateAnnouncementDto) {
+    return this.announcementsService.create(dto, user);
   }
 
   @Get()

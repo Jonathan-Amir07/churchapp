@@ -3,15 +3,48 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@joyfulpath/database';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreatePrayerRequestDto,
   UpdatePrayerRequestDto,
 } from './dto/prayer-request.dto';
+import { AccessService } from '../common/access.service';
+import { isSupervisor } from '../common/auth-user';
 
 @Injectable()
 export class PrayerRequestsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private access: AccessService,
+  ) {}
+
+  /**
+   * Which requests a user may see. Supervisors see all. Everyone else sees
+   * public ones and their own; instructors also see private ones from students
+   * in their classes.
+   */
+  private async visibleWhere(
+    userId: string,
+    role: string,
+  ): Promise<Prisma.PrayerRequestWhereInput> {
+    if (isSupervisor(role)) return {};
+    const or: Prisma.PrayerRequestWhereInput[] = [
+      { studentId: userId },
+      { isPrivate: false },
+    ];
+    if (role === 'instructor') {
+      const classIds = await this.access.instructorClassIds(userId);
+      or.push({
+        student: {
+          classMembers: {
+            some: { classId: { in: classIds }, role: 'student', isActive: true },
+          },
+        },
+      });
+    }
+    return { OR: or };
+  }
 
   async create(dto: CreatePrayerRequestDto, userId: string) {
     return this.prisma.prayerRequest.create({
@@ -31,8 +64,9 @@ export class PrayerRequestsService {
     userId: string,
     role: string,
   ) {
-    const request = await this.prisma.prayerRequest.findUnique({
-      where: { id },
+    // Hidden requests answer "not found", so they cannot be probed or changed.
+    const request = await this.prisma.prayerRequest.findFirst({
+      where: { AND: [{ id }, await this.visibleWhere(userId, role)] },
     });
     if (!request) throw new NotFoundException('Prayer request not found');
 
@@ -62,19 +96,29 @@ export class PrayerRequestsService {
   }
 
   async findAll(userId: string, role: string) {
-    if (role === 'student' || role === 'parent') {
-      return this.prisma.prayerRequest.findMany({
-        where: { OR: [{ studentId: userId }, { isPrivate: false }] },
-        orderBy: { createdAt: 'desc' },
-      });
-    } else {
-      // Instructors/Priests/Admins see all
-      return this.prisma.prayerRequest.findMany({
-        orderBy: { createdAt: 'desc' },
-        include: {
-          student: { select: { id: true, firstName: true, lastName: true } },
+    const staff = role !== 'student' && role !== 'parent';
+    return this.prisma.prayerRequest.findMany({
+      where: await this.visibleWhere(userId, role),
+      orderBy: { createdAt: 'desc' },
+      include: {
+        // Students and parents are not told who asked.
+        ...(staff
+          ? {
+              student: {
+                select: { id: true, firstName: true, lastName: true },
+              },
+            }
+          : {}),
+        responses: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            message: true,
+            createdAt: true,
+            responder: { select: { displayName: true } },
+          },
         },
-      });
-    }
+      },
+    });
   }
 }
