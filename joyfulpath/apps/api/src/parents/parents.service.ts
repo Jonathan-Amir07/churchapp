@@ -41,7 +41,11 @@ export class ParentsService {
             },
           },
           classMembers: {
-            where: { role: 'student', isActive: true, class: { deletedAt: null } },
+            where: {
+              role: 'student',
+              isActive: true,
+              class: { deletedAt: null },
+            },
             select: { class: { select: { id: true, name: true } } },
           },
           _count: {
@@ -67,7 +71,8 @@ export class ParentsService {
     return children.map(({ classMembers, _count, ...child }) => {
       const rows = attendance.filter((a) => a.userId === child.id);
       const total = rows.reduce((sum, r) => sum + r._count._all, 0);
-      const present = rows.find((r) => r.status === 'present')?._count._all ?? 0;
+      const present =
+        rows.find((r) => r.status === 'present')?._count._all ?? 0;
       return {
         ...child,
         classes: classMembers.map((m) => m.class),

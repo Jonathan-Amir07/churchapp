@@ -146,9 +146,15 @@ export class AnalyticsService {
       by: ['classId', 'status'],
       _count: { _all: true },
     });
-    const attendanceByClass = new Map<string, { present: number; total: number }>();
+    const attendanceByClass = new Map<
+      string,
+      { present: number; total: number }
+    >();
     for (const row of attendance) {
-      const entry = attendanceByClass.get(row.classId) ?? { present: 0, total: 0 };
+      const entry = attendanceByClass.get(row.classId) ?? {
+        present: 0,
+        total: 0,
+      };
       entry.total += row._count._all;
       if (row.status === 'present') entry.present += row._count._all;
       attendanceByClass.set(row.classId, entry);
@@ -226,39 +232,45 @@ export class AnalyticsService {
   async getStudentAnalytics(studentId: string, user: AuthUser) {
     await this.access.assertCanAccessStudent(user, studentId);
 
-    const [student, presentCount, totalAttendance, tasksCompleted, attempts, achievementsCount] =
-      await Promise.all([
-        this.prisma.user.findUnique({
-          where: { id: studentId },
-          select: {
-            totalXp: true,
-            totalPoints: true,
-            currentStreak: true,
-            longestStreak: true,
-            currentLevel: { select: { title: true, titleAr: true } },
-          },
-        }),
-        this.prisma.attendance.count({
-          where: { userId: studentId, status: 'present' },
-        }),
-        this.prisma.attendance.count({ where: { userId: studentId } }),
-        this.prisma.taskSubmission.count({
-          where: { studentId, status: 'approved' },
-        }),
-        this.prisma.quizAttempt.findMany({
-          where: { studentId, answersSnapshot: { not: '{}' } },
-          orderBy: { completedAt: 'desc' },
-          take: 10,
-          select: {
-            id: true,
-            percentage: true,
-            passed: true,
-            completedAt: true,
-            quiz: { select: { title: true } },
-          },
-        }),
-        this.prisma.studentAchievement.count({ where: { userId: studentId } }),
-      ]);
+    const [
+      student,
+      presentCount,
+      totalAttendance,
+      tasksCompleted,
+      attempts,
+      achievementsCount,
+    ] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: studentId },
+        select: {
+          totalXp: true,
+          totalPoints: true,
+          currentStreak: true,
+          longestStreak: true,
+          currentLevel: { select: { title: true, titleAr: true } },
+        },
+      }),
+      this.prisma.attendance.count({
+        where: { userId: studentId, status: 'present' },
+      }),
+      this.prisma.attendance.count({ where: { userId: studentId } }),
+      this.prisma.taskSubmission.count({
+        where: { studentId, status: 'approved' },
+      }),
+      this.prisma.quizAttempt.findMany({
+        where: { studentId, answersSnapshot: { not: '{}' } },
+        orderBy: { completedAt: 'desc' },
+        take: 10,
+        select: {
+          id: true,
+          percentage: true,
+          passed: true,
+          completedAt: true,
+          quiz: { select: { title: true } },
+        },
+      }),
+      this.prisma.studentAchievement.count({ where: { userId: studentId } }),
+    ]);
 
     const quizAvg = attempts.length
       ? attempts.reduce((sum, a) => sum + Number(a.percentage), 0) /
@@ -271,7 +283,8 @@ export class AnalyticsService {
         totalPoints: student?.totalPoints ?? 0,
         currentStreak: student?.currentStreak ?? 0,
         longestStreak: student?.longestStreak ?? 0,
-        level: student?.currentLevel?.titleAr || student?.currentLevel?.title || '',
+        level:
+          student?.currentLevel?.titleAr || student?.currentLevel?.title || '',
       },
       attendance: {
         present: presentCount,

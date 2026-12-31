@@ -39,6 +39,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     }
 
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
     if (status >= 500) {
       this.logger.error(
         `${request.method} ${request.url}`,

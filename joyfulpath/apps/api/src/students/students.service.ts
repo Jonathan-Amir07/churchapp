@@ -82,6 +82,7 @@ interface ParentPlan {
 const digitsOnly = (phone: string) => phone.replace(/[^0-9]/g, '');
 const clean = (value: unknown): string | undefined => {
   if (value === null || value === undefined) return undefined;
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string
   const text = String(value).trim();
   return text === '' ? undefined : text;
 };
@@ -155,7 +156,11 @@ export class StudentsService {
             select: { levelNumber: true, title: true, titleAr: true },
           },
           classMembers: {
-            where: { role: 'student', isActive: true, class: { deletedAt: null } },
+            where: {
+              role: 'student',
+              isActive: true,
+              class: { deletedAt: null },
+            },
             select: { class: { select: { id: true, name: true } } },
           },
           family: {
@@ -207,7 +212,11 @@ export class StudentsService {
           },
         },
         classMembers: {
-          where: { role: 'student', isActive: true, class: { deletedAt: null } },
+          where: {
+            role: 'student',
+            isActive: true,
+            class: { deletedAt: null },
+          },
           select: {
             joinedAt: true,
             class: {
@@ -335,9 +344,7 @@ export class StudentsService {
     const { classMembers, family, ...profile } = student;
     return {
       ...profile,
-      family: family
-        ? { id: family.id, name: family.name }
-        : null,
+      family: family ? { id: family.id, name: family.name } : null,
       parents: [
         family?.father ? { relation: 'father', ...family.father } : null,
         family?.mother ? { relation: 'mother', ...family.mother } : null,
@@ -355,7 +362,8 @@ export class StudentsService {
         late: counts.late ?? 0,
         excused: counts.excused ?? 0,
         total: totalSessions,
-        rate: totalSessions > 0 ? Math.round((present / totalSessions) * 100) : 0,
+        rate:
+          totalSessions > 0 ? Math.round((present / totalSessions) * 100) : 0,
         recent: recentAttendance.map((a) => ({
           id: a.id,
           date: a.date,
@@ -504,7 +512,11 @@ export class StudentsService {
         ),
       ];
       const parents = await this.prisma.user.findMany({
-        where: { role: 'parent', phone: { in: phones }, familyId: { not: null } },
+        where: {
+          role: 'parent',
+          phone: { in: phones },
+          familyId: { not: null },
+        },
         select: { phone: true, familyId: true },
       });
       const familyByPhone = new Map(parents.map((p) => [p.phone, p.familyId]));
@@ -526,7 +538,10 @@ export class StudentsService {
         const familyId =
           familyByPhone.get(row.fatherPhone ?? '') ??
           familyByPhone.get(row.motherPhone ?? '');
-        if (familyId && existingKeys.has(`${familyId}|${row.studentName.trim()}`)) {
+        if (
+          familyId &&
+          existingKeys.has(`${familyId}|${row.studentName.trim()}`)
+        ) {
           addError(row.index, 'هذا المخدوم مسجل من قبل في نفس الأسرة');
         }
       }
@@ -555,7 +570,9 @@ export class StudentsService {
         dateNF: 'yyyy-mm-dd',
       });
     } catch {
-      throw new BadRequestException('تعذر قراءة الملف. تأكد أنه ملف Excel صحيح.');
+      throw new BadRequestException(
+        'تعذر قراءة الملف. تأكد أنه ملف Excel صحيح.',
+      );
     }
 
     if (!sheetRows || sheetRows.length === 0) {
@@ -687,11 +704,12 @@ export class StudentsService {
   private async createStudents(rows: PreparedRow[], classId?: string) {
     // 1. Usernames
     const used = new Set(
-      (
-        await this.prisma.user.findMany({ select: { username: true } })
-      ).map((u) => u.username.toLowerCase()),
+      (await this.prisma.user.findMany({ select: { username: true } })).map(
+        (u) => u.username.toLowerCase(),
+      ),
     );
-    for (const row of rows) if (row.username) used.add(row.username.toLowerCase());
+    for (const row of rows)
+      if (row.username) used.add(row.username.toLowerCase());
 
     // 2. Which parents already exist (matched by phone number)
     const parentPlans = new Map<string, ParentPlan>();
@@ -720,7 +738,8 @@ export class StudentsService {
     // 3. Hash every password up front
     const students = await Promise.all(
       rows.map(async (row) => {
-        const username = row.username ?? this.generateUsername(row.studentName, used);
+        const username =
+          row.username ?? this.generateUsername(row.studentName, used);
         const password = row.password ?? generateTemporaryPassword();
         return {
           row,
@@ -769,7 +788,8 @@ export class StudentsService {
           }
 
           const plan = newParents.get(phone)!;
-          const fallbackName = plan.relation === 'father' ? 'ولي الأمر' : 'ولية الأمر';
+          const fallbackName =
+            plan.relation === 'father' ? 'ولي الأمر' : 'ولية الأمر';
           const name = splitName(plan.name || fallbackName);
           const created = await tx.user.create({
             data: {
@@ -800,7 +820,12 @@ export class StudentsService {
         for (const { row, username, passwordHash } of students) {
           const fatherId = await resolveParent(row.fatherPhone);
           const motherId = await resolveParent(row.motherPhone);
-          const familyId = await this.resolveFamily(tx, row, fatherId, motherId);
+          const familyId = await this.resolveFamily(
+            tx,
+            row,
+            fatherId,
+            motherId,
+          );
 
           const name = splitName(row.studentName);
           const student = await tx.user.create({
@@ -903,7 +928,10 @@ export class StudentsService {
       throw new BadRequestException(invalidRows[0].errors);
     }
 
-    const created = await this.createStudents([{ ...input, index: 1 }], classId);
+    const created = await this.createStudents(
+      [{ ...input, index: 1 }],
+      classId,
+    );
     return { student: created.students[0], parents: created.parents };
   }
 
@@ -914,7 +942,10 @@ export class StudentsService {
   ) {
     await this.assertTargetClass(user, classId);
 
-    const prepared: PreparedRow[] = rows.map((row, i) => ({ ...row, index: i + 1 }));
+    const prepared: PreparedRow[] = rows.map((row, i) => ({
+      ...row,
+      index: i + 1,
+    }));
     const { invalidRows } = await this.validateRows(prepared);
     if (invalidRows.length > 0) {
       // All-or-nothing: nothing is written while any row is invalid.

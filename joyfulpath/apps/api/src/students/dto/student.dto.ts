@@ -79,7 +79,9 @@ export class StudentInputDto {
 
   @IsOptional()
   @IsString()
-  @Matches(PHONE_PATTERN, { message: 'motherPhone is not a valid phone number' })
+  @Matches(PHONE_PATTERN, {
+    message: 'motherPhone is not a valid phone number',
+  })
   motherPhone?: string;
 
   @IsOptional()
@@ -89,7 +91,9 @@ export class StudentInputDto {
 
   @IsOptional()
   @IsString()
-  @Matches(PHONE_PATTERN, { message: 'fatherPhone is not a valid phone number' })
+  @Matches(PHONE_PATTERN, {
+    message: 'fatherPhone is not a valid phone number',
+  })
   fatherPhone?: string;
 }
 

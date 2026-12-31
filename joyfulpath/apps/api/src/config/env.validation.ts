@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-base-to-string */
 /**
  * Validates environment variables at boot. The API refuses to start when a
  * required secret is missing, instead of silently falling back to a default.

@@ -38,7 +38,11 @@ export class PrayerRequestsService {
       or.push({
         student: {
           classMembers: {
-            some: { classId: { in: classIds }, role: 'student', isActive: true },
+            some: {
+              classId: { in: classIds },
+              role: 'student',
+              isActive: true,
+            },
           },
         },
       });
@@ -70,7 +74,10 @@ export class PrayerRequestsService {
     });
     if (!request) throw new NotFoundException('Prayer request not found');
 
-    if ((role === 'student' || role === 'parent') && request.studentId !== userId) {
+    if (
+      (role === 'student' || role === 'parent') &&
+      request.studentId !== userId
+    ) {
       throw new ForbiddenException(
         'You can only update your own prayer requests',
       );

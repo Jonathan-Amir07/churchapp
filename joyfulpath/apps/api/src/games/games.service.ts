@@ -64,7 +64,11 @@ export class GamesService {
       where: { id: sessionId },
     });
 
-    if (!session || session.status !== 'active' || session.hostUserId !== userId) {
+    if (
+      !session ||
+      session.status !== 'active' ||
+      session.hostUserId !== userId
+    ) {
       throw new NotFoundException('Active game session not found');
     }
 

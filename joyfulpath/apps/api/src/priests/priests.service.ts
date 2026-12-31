@@ -23,9 +23,19 @@ export class PriestsService {
         ? {
             OR: [
               { name: contains },
-              { father: { OR: [{ displayName: contains }, { phone: contains }] } },
-              { mother: { OR: [{ displayName: contains }, { phone: contains }] } },
-              { children: { some: { displayName: contains, role: 'student' } } },
+              {
+                father: {
+                  OR: [{ displayName: contains }, { phone: contains }],
+                },
+              },
+              {
+                mother: {
+                  OR: [{ displayName: contains }, { phone: contains }],
+                },
+              },
+              {
+                children: { some: { displayName: contains, role: 'student' } },
+              },
             ],
           }
         : undefined,

@@ -36,7 +36,10 @@ export class UsersService {
   /** Admin / priest create a staff, parent or student account. */
   async create(dto: CreateUserDto, currentUser: AuthUser) {
     // Only an admin may create another admin or a priest.
-    if (['admin', 'priest'].includes(dto.role) && currentUser.role !== 'admin') {
+    if (
+      ['admin', 'priest'].includes(dto.role) &&
+      currentUser.role !== 'admin'
+    ) {
       throw new ForbiddenException('Only an admin can create this role');
     }
 
@@ -217,7 +220,10 @@ export class UsersService {
         'Only an admin can change admin or priest accounts',
       );
     }
-    if (id === currentUser.userId && (role !== undefined || isActive === false)) {
+    if (
+      id === currentUser.userId &&
+      (role !== undefined || isActive === false)
+    ) {
       throw new ForbiddenException(
         'You cannot change your own role or deactivate yourself',
       );

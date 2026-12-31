@@ -328,11 +328,17 @@ describe('API (e2e)', () => {
 
       await first.agent
         .post('/api/auth/change-password')
-        .send({ currentPassword: 'not-the-password', newPassword: 'NewPass-2026' })
+        .send({
+          currentPassword: 'not-the-password',
+          newPassword: 'NewPass-2026',
+        })
         .expect(400);
       await first.agent
         .post('/api/auth/change-password')
-        .send({ currentPassword: temporaryPassword, newPassword: 'NewPass-2026' })
+        .send({
+          currentPassword: temporaryPassword,
+          newPassword: 'NewPass-2026',
+        })
         .expect(200);
 
       expect((await login(username, temporaryPassword)).res.status).toBe(401);
@@ -342,7 +348,10 @@ describe('API (e2e)', () => {
 
       // The new parent can log in and sees exactly this child.
       const parent = created.body.parents[0];
-      const parentLogin = await login(parent.username, parent.temporaryPassword);
+      const parentLogin = await login(
+        parent.username,
+        parent.temporaryPassword,
+      );
       const children = await parentLogin.agent
         .get('/api/parents/children')
         .expect(200);
@@ -360,7 +369,10 @@ describe('API (e2e)', () => {
 
       await agents.instructor
         .post('/api/attendance/manual')
-        .send({ classId, records: [{ studentId: student.id, status: 'present' }] })
+        .send({
+          classId,
+          records: [{ studentId: student.id, status: 'present' }],
+        })
         .expect(201);
 
       await agents.instructor.delete(`/api/students/${student.id}`).expect(200);
@@ -395,8 +407,16 @@ describe('API (e2e)', () => {
     it('previews valid and invalid rows without writing anything', async () => {
       const before = await prisma.user.count();
       const file = buildWorkbook([
-        { 'اسم المخدوم': 'أبانوب سامح', 'هاتف الأب': '01333333333', 'اسم الأب': 'سامح نبيل' },
-        { 'اسم المخدوم': 'فيرينا سامح', 'هاتف الأب': '01333333333', 'اسم الأب': 'سامح نبيل' },
+        {
+          'اسم المخدوم': 'أبانوب سامح',
+          'هاتف الأب': '01333333333',
+          'اسم الأب': 'سامح نبيل',
+        },
+        {
+          'اسم المخدوم': 'فيرينا سامح',
+          'هاتف الأب': '01333333333',
+          'اسم الأب': 'سامح نبيل',
+        },
         { 'اسم المخدوم': '', 'هاتف الأب': '01333333333' },
         { 'اسم المخدوم': 'مستخدم مكرر', 'اسم المستخدم': 'test_student' },
       ]);
@@ -456,7 +476,11 @@ describe('API (e2e)', () => {
       expect(new Set(usernames).size).toBe(100);
 
       const members = await prisma.classMember.count({
-        where: { classId, role: 'student', user: { username: { in: usernames } } },
+        where: {
+          classId,
+          role: 'student',
+          user: { username: { in: usernames } },
+        },
       });
       expect(members).toBe(100);
 
@@ -488,11 +512,17 @@ describe('API (e2e)', () => {
       (await prisma.user.findUniqueOrThrow({ where: { id } })).totalPoints;
 
     it('awards lesson XP exactly once, even when replayed', async () => {
-      const lesson = await prisma.lesson.findFirstOrThrow({ where: { classId } });
+      const lesson = await prisma.lesson.findFirstOrThrow({
+        where: { classId },
+      });
       const before = await xpOf(ids.student);
 
-      await agents.student.post(`/api/lessons/${lesson.id}/complete`).expect(201);
-      await agents.student.post(`/api/lessons/${lesson.id}/complete`).expect(201);
+      await agents.student
+        .post(`/api/lessons/${lesson.id}/complete`)
+        .expect(201);
+      await agents.student
+        .post(`/api/lessons/${lesson.id}/complete`)
+        .expect(201);
       await Promise.all(
         Array.from({ length: 5 }, () =>
           agents.student.post(`/api/lessons/${lesson.id}/complete`),
@@ -506,7 +536,9 @@ describe('API (e2e)', () => {
         }),
       ).toBe(1);
 
-      const summary = await agents.student.get('/api/gamification/me').expect(200);
+      const summary = await agents.student
+        .get('/api/gamification/me')
+        .expect(200);
       expect(summary.body.xp).toBe(before + lesson.xpReward);
       expect(summary.body.stats.lessonsCompleted).toBe(1);
       expect(summary.body.level.number).toBeGreaterThanOrEqual(1);
@@ -580,12 +612,20 @@ describe('API (e2e)', () => {
         classId,
         records: [{ studentId: ids.student2, status: 'present' }],
       };
-      await agents.instructor.post('/api/attendance/manual').send(body).expect(201);
-      await agents.instructor.post('/api/attendance/manual').send(body).expect(201);
+      await agents.instructor
+        .post('/api/attendance/manual')
+        .send(body)
+        .expect(201);
+      await agents.instructor
+        .post('/api/attendance/manual')
+        .send(body)
+        .expect(201);
 
       expect(await xpOf(ids.student2)).toBe(before + 20);
       expect(
-        await prisma.attendance.count({ where: { userId: ids.student2, classId } }),
+        await prisma.attendance.count({
+          where: { userId: ids.student2, classId },
+        }),
       ).toBe(1);
 
       const mine = await agents.student2.get('/api/attendance/me').expect(200);
@@ -608,7 +648,9 @@ describe('API (e2e)', () => {
       // Not enough points for a second one.
       await agents.student.post(`/api/store/redeem/${reward.id}`).expect(400);
       // Staff cannot redeem for themselves; students cannot review.
-      await agents.instructor.post(`/api/store/redeem/${reward.id}`).expect(403);
+      await agents.instructor
+        .post(`/api/store/redeem/${reward.id}`)
+        .expect(403);
       await agents.student
         .patch(`/api/store/redemptions/${first.body.id}/reject`)
         .expect(403);
@@ -684,9 +726,9 @@ describe('API (e2e)', () => {
 
       const list = await agents.admin.get('/api/classes').expect(200);
       expect(list.body.map((c: any) => c.id)).not.toContain(cls.body.id);
-      expect(
-        await prisma.lesson.count({ where: { id: lesson.body.id } }),
-      ).toBe(1);
+      expect(await prisma.lesson.count({ where: { id: lesson.body.id } })).toBe(
+        1,
+      );
       expect(
         (await prisma.class.findUniqueOrThrow({ where: { id: cls.body.id } }))
           .deletedAt,

@@ -368,7 +368,10 @@ export class TasksService {
     // a reviewer can never award more than the task is worth.
     const approved = reviewDto.status === 'approved';
     const xpAwarded = approved
-      ? Math.min(reviewDto.xpAwarded ?? submission.task.xpReward, submission.task.xpReward)
+      ? Math.min(
+          reviewDto.xpAwarded ?? submission.task.xpReward,
+          submission.task.xpReward,
+        )
       : 0;
     const pointsAwarded = approved
       ? Math.min(

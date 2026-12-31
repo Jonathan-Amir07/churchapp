@@ -48,7 +48,12 @@ export class AuthService {
 
     // One generic message for every failure: unknown user, wrong password,
     // wrong role or deactivated account.
-    if (!user || !passwordOk || !user.isActive || (role && user.role !== role)) {
+    if (
+      !user ||
+      !passwordOk ||
+      !user.isActive ||
+      (role && user.role !== role)
+    ) {
       await this.recordLogin(user?.id, false);
       throw new UnauthorizedException('Invalid credentials');
     }

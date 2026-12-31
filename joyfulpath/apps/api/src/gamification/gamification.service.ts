@@ -299,7 +299,7 @@ export class GamificationService {
       if (totalXp >= candidate.minXp) level = candidate;
     }
     const nextLevel = level
-      ? (levels.find((l) => l.levelNumber === level!.levelNumber + 1) ?? null)
+      ? (levels.find((l) => l.levelNumber === level.levelNumber + 1) ?? null)
       : null;
     const span = level && nextLevel ? nextLevel.minXp - level.minXp : 0;
     const earnedMap = new Map(earned.map((e) => [e.achievementId, e.earnedAt]));
@@ -329,7 +329,7 @@ export class GamificationService {
         : null,
       levelProgress:
         span > 0
-          ? Math.min(100, Math.round(((totalXp - level!.minXp) / span) * 100))
+          ? Math.min(100, Math.round(((totalXp - level.minXp) / span) * 100))
           : 100,
       xpToNextLevel: nextLevel ? Math.max(0, nextLevel.minXp - totalXp) : 0,
       stats: {
@@ -337,7 +337,8 @@ export class GamificationService {
         quizzesPassed: quizzesPassed.length,
         tasksApproved,
         attendancePresent: present,
-        attendanceRate: sessions > 0 ? Math.round((present / sessions) * 100) : 0,
+        attendanceRate:
+          sessions > 0 ? Math.round((present / sessions) * 100) : 0,
       },
       achievements: achievements.map((a) => ({
         id: a.id,

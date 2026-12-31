@@ -149,7 +149,12 @@ export class ClassesService {
         select: { maxStudents: true },
       });
       const count = await this.prisma.classMember.count({
-        where: { classId, role: 'student', isActive: true, userId: { not: userId } },
+        where: {
+          classId,
+          role: 'student',
+          isActive: true,
+          userId: { not: userId },
+        },
       });
       if (count >= cls.maxStudents) {
         throw new BadRequestException('This class is full');
@@ -184,7 +189,11 @@ export class ClassesService {
   }
 
   // Assigning instructors is a supervisor decision (controller: admin, priest).
-  async assignInstructor(classId: string, instructorId: string, user: AuthUser) {
+  async assignInstructor(
+    classId: string,
+    instructorId: string,
+    user: AuthUser,
+  ) {
     await this.access.assertCanManageClass(user, classId);
     return this.setMember(classId, instructorId, 'instructor');
   }
